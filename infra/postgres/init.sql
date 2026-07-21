@@ -1,0 +1,21 @@
+-- Service-owned databases (Module 1+ scaffolding)
+CREATE DATABASE hft_broker;
+CREATE DATABASE hft_marketplace;
+CREATE DATABASE hft_execution;
+CREATE DATABASE hft_portfolio;
+CREATE DATABASE hft_risk;
+CREATE DATABASE hft_notifications;
+CREATE DATABASE hft_billing;
+CREATE DATABASE hft_ai;
+CREATE DATABASE hft_admin;
+
+GRANT ALL PRIVILEGES ON DATABASE hft_identity TO hft;
+GRANT ALL PRIVILEGES ON DATABASE hft_broker TO hft;
+GRANT ALL PRIVILEGES ON DATABASE hft_marketplace TO hft;
+GRANT ALL PRIVILEGES ON DATABASE hft_execution TO hft;
+GRANT ALL PRIVILEGES ON DATABASE hft_portfolio TO hft;
+GRANT ALL PRIVILEGES ON DATABASE hft_risk TO hft;
+GRANT ALL PRIVILEGES ON DATABASE hft_notifications TO hft;
+GRANT ALL PRIVILEGES ON DATABASE hft_billing TO hft;
+GRANT ALL PRIVILEGES ON DATABASE hft_ai TO hft;
+GRANT ALL PRIVILEGES ON DATABASE hft_admin TO hft;

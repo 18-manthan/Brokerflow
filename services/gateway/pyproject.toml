@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hft-api-gateway"
+version = "0.1.0"
+description = "API Gateway — routing, auth forwarding, rate-limit ready"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.34",
+  "httpx>=0.28",
+  "pydantic-settings>=2.7",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*"]

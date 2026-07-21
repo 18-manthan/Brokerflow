@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hft-market-data-sdk"
+version = "0.1.0"
+description = "Market data adapters (Finnhub, Alpha Vantage, Twelve Data)"
+requires-python = ">=3.11"
+dependencies = [
+  "httpx>=0.28",
+  "pydantic>=2.10",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["hft_market_data_sdk*"]
