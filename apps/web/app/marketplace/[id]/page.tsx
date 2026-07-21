@@ -2,7 +2,18 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { AppNav } from "@/components/AppNav";
+import { AppShell } from "@/components/layout/app-shell";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Field } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { LoadingScreen } from "@/components/ui/loading-screen";
+import { PageHeader } from "@/components/ui/page-header";
+import { Select } from "@/components/ui/select";
+import { getToken, LOGIN_PATH } from "@/lib/auth";
 import {
   api,
   type BrokerAccount,
@@ -26,7 +37,7 @@ export default function StrategyDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const token = typeof window !== "undefined" ? localStorage.getItem("hft_token") : null;
+  const token = typeof window !== "undefined" ? getToken() : null;
   const isGuru = user?.roles.some((r) => r === "GURU" || r === "ADMIN") ?? false;
 
   const mySub = subscriptions.find(
@@ -43,7 +54,7 @@ export default function StrategyDetailPage() {
       setStrategy(s);
       setReviews(revs);
 
-      const authToken = localStorage.getItem("hft_token");
+      const authToken = getToken();
       if (authToken) {
         const me = await api.me(authToken);
         setUser(me);
@@ -66,7 +77,7 @@ export default function StrategyDetailPage() {
 
   async function subscribe() {
     if (!token) {
-      router.push("/");
+      router.push(LOGIN_PATH);
       return;
     }
     setBusy("subscribe");
@@ -98,7 +109,7 @@ export default function StrategyDetailPage() {
   async function submitReview(e: FormEvent) {
     e.preventDefault();
     if (!token) {
-      router.push("/");
+      router.push(LOGIN_PATH);
       return;
     }
     setBusy("review");
@@ -116,120 +127,133 @@ export default function StrategyDetailPage() {
 
   if (!strategy && !error) {
     return (
-      <main className="shell">
-        <p className="muted">Loading…</p>
-      </main>
+      <AppShell signedIn={Boolean(token)} showGuru={isGuru}>
+        <LoadingScreen label="Loading strategy" />
+      </AppShell>
     );
   }
 
   return (
-    <main className="shell">
-      <AppNav showGuru={isGuru} signedIn={Boolean(token)} />
-
-      {error && <p className="error">{error}</p>}
+    <AppShell signedIn={Boolean(token)} showGuru={isGuru}>
+      {error && (
+        <Alert variant="destructive" className="mb-6">
+          {error}
+        </Alert>
+      )}
 
       {strategy && (
         <>
-          <section className="hero">
-            <h1>{strategy.title}</h1>
-            <p>
-              {strategy.risk_level} risk · ${Number(strategy.monthly_price).toFixed(2)}/mo
-              {strategy.avg_rating != null && ` · ★ ${strategy.avg_rating} (${strategy.review_count})`}
-              {` · ${strategy.subscriber_count} subscribers`}
-            </p>
-          </section>
+          <PageHeader
+            title={strategy.title}
+            description={`${strategy.risk_level} risk · $${Number(strategy.monthly_price).toFixed(2)}/mo${strategy.avg_rating != null ? ` · ★ ${strategy.avg_rating} (${strategy.review_count})` : ""} · ${strategy.subscriber_count} subscribers`}
+          />
 
-          <section className="panel">
-            <h2>Overview</h2>
-            <p style={{ marginTop: 0, lineHeight: 1.55 }}>{strategy.description}</p>
-            <h2>Rules disclosure</h2>
-            <p className="muted" style={{ whiteSpace: "pre-wrap", lineHeight: 1.55 }}>
-              {strategy.rules_disclosure}
-            </p>
-            {strategy.tags?.length > 0 && (
-              <div className="row">
-                {strategy.tags.map((t) => (
-                  <span key={t} className="chip">
-                    {t}
-                  </span>
-                ))}
+          <Card className="mb-6">
+            <CardHeader>
+              <CardTitle>Overview</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-6">
+              <p className="leading-relaxed">{strategy.description}</p>
+
+              <div>
+                <h3 className="mb-2 text-sm font-semibold">Rules disclosure</h3>
+                <p className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
+                  {strategy.rules_disclosure}
+                </p>
               </div>
-            )}
 
-            <div style={{ marginTop: "1.25rem" }}>
-              {mySub ? (
-                <button className="btn secondary" onClick={cancelSub} disabled={busy === "cancel"}>
-                  {busy === "cancel" ? "Cancelling…" : "Cancel subscription"}
-                </button>
-              ) : (
-                <div className="row" style={{ alignItems: "end" }}>
-                  {accounts.length > 0 && (
-                    <label>
-                      Broker account
-                      <select
-                        value={brokerAccountId}
-                        onChange={(e) => setBrokerAccountId(e.target.value)}
-                      >
-                        {accounts.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.display_name || a.broker_id} ({a.external_account_id})
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                  )}
-                  <button className="btn" onClick={subscribe} disabled={busy === "subscribe"}>
-                    {busy === "subscribe" ? "Subscribing…" : "Subscribe"}
-                  </button>
+              {strategy.tags?.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {strategy.tags.map((t) => (
+                    <Badge key={t} variant="outline">
+                      {t}
+                    </Badge>
+                  ))}
                 </div>
               )}
-            </div>
-          </section>
 
-          <section className="panel" style={{ marginTop: "1.25rem" }}>
-            <h2>Reviews</h2>
-            {mySub && (
-              <form className="form" onSubmit={submitReview} style={{ marginBottom: "1.25rem" }}>
-                <label>
-                  Rating
-                  <select value={rating} onChange={(e) => setRating(Number(e.target.value))}>
-                    {[5, 4, 3, 2, 1].map((n) => (
-                      <option key={n} value={n}>
-                        {n}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Comment
-                  <input
-                    value={comment}
-                    onChange={(e) => setComment(e.target.value)}
-                    placeholder="Share your experience"
-                    required
-                    minLength={3}
-                  />
-                </label>
-                <button className="btn" type="submit" disabled={busy === "review"}>
-                  {busy === "review" ? "Posting…" : "Post review"}
-                </button>
-              </form>
-            )}
+              <div className="border-t border-border pt-4">
+                {mySub ? (
+                  <Button variant="secondary" onClick={cancelSub} disabled={busy === "cancel"}>
+                    {busy === "cancel" ? "Cancelling…" : "Cancel subscription"}
+                  </Button>
+                ) : (
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
+                    {accounts.length > 0 && (
+                      <Field label="Broker account" className="flex-1">
+                        <Select
+                          value={brokerAccountId}
+                          onChange={(e) => setBrokerAccountId(e.target.value)}
+                        >
+                          {accounts.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.display_name || a.broker_id} ({a.external_account_id})
+                            </option>
+                          ))}
+                        </Select>
+                      </Field>
+                    )}
+                    <Button onClick={subscribe} disabled={busy === "subscribe"}>
+                      {busy === "subscribe" ? "Subscribing…" : "Subscribe"}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </CardContent>
+          </Card>
 
-            {reviews.length === 0 ? (
-              <p className="muted">No reviews yet.</p>
-            ) : (
-              <ul className="position-list">
-                {reviews.map((r) => (
-                  <li key={r.id}>
-                    <strong>★ {r.rating}</strong> — {r.comment}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <Card>
+            <CardHeader>
+              <CardTitle>Reviews</CardTitle>
+              <CardDescription>
+                {reviews.length === 0
+                  ? "No reviews yet."
+                  : `${reviews.length} review${reviews.length === 1 ? "" : "s"}`}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {mySub && (
+                <form className="mb-6 max-w-md space-y-4 border-b border-border pb-6" onSubmit={submitReview}>
+                  <Field label="Rating">
+                    <Select value={rating} onChange={(e) => setRating(Number(e.target.value))}>
+                      {[5, 4, 3, 2, 1].map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="Comment">
+                    <Input
+                      value={comment}
+                      onChange={(e) => setComment(e.target.value)}
+                      placeholder="Share your experience"
+                      required
+                      minLength={3}
+                    />
+                  </Field>
+                  <Button type="submit" disabled={busy === "review"}>
+                    {busy === "review" ? "Posting…" : "Post review"}
+                  </Button>
+                </form>
+              )}
+
+              {reviews.length === 0 ? (
+                <EmptyState title="No reviews yet" />
+              ) : (
+                <ul className="space-y-3">
+                  {reviews.map((r) => (
+                    <li key={r.id} className="rounded-lg border border-border p-4 text-sm">
+                      <span className="font-medium">★ {r.rating}</span>
+                      <span className="text-muted-foreground"> — {r.comment}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
         </>
       )}
-    </main>
+    </AppShell>
   );
 }

@@ -1,15 +1,24 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
-import { AppNav } from "@/components/AppNav";
+import { Bell } from "lucide-react";
+import { AppShell } from "@/components/layout/app-shell";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { LoadingScreen } from "@/components/ui/loading-screen";
+import { PageHeader } from "@/components/ui/page-header";
+import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
+import { useRequireAuth } from "@/hooks/use-require-auth";
+import { getToken } from "@/lib/auth";
 import {
   api,
   type AppNotification,
   type NotificationCategory,
   type NotificationChannel,
   type NotificationPreference,
-  type User,
 } from "@/lib/api";
 
 const CHANNELS: NotificationChannel[] = ["in_app", "email", "sms", "push"];
@@ -22,19 +31,18 @@ const CATEGORIES: NotificationCategory[] = [
 ];
 
 export default function NotificationsPage() {
-  const router = useRouter();
-  const [user, setUser] = useState<User | null>(null);
+  const { user, token, loading, isGuru } = useRequireAuth();
   const [items, setItems] = useState<AppNotification[]>([]);
   const [prefs, setPrefs] = useState<NotificationPreference[]>([]);
   const [unread, setUnread] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const refresh = useCallback(async (token: string) => {
+  const refresh = useCallback(async (authToken: string) => {
     const [list, count, preferences] = await Promise.all([
-      api.listNotifications(token),
-      api.notificationUnreadCount(token),
-      api.listNotificationPreferences(token),
+      api.listNotifications(authToken),
+      api.notificationUnreadCount(authToken),
+      api.listNotificationPreferences(authToken),
     ]);
     setItems(list);
     setUnread(count.unread);
@@ -42,22 +50,11 @@ export default function NotificationsPage() {
   }, []);
 
   useEffect(() => {
-    const token = localStorage.getItem("hft_token");
-    if (!token) {
-      router.replace("/");
-      return;
-    }
-    api
-      .me(token)
-      .then(async (me) => {
-        setUser(me);
-        await refresh(token);
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : "Failed to load");
-        localStorage.removeItem("hft_token");
-      });
-  }, [router, refresh]);
+    if (!token) return;
+    refresh(token).catch((err) => {
+      setError(err instanceof Error ? err.message : "Failed to load");
+    });
+  }, [token, refresh]);
 
   const prefMap = useMemo(() => {
     const map = new Map<string, boolean>();
@@ -68,8 +65,8 @@ export default function NotificationsPage() {
   }, [prefs]);
 
   async function togglePref(category: NotificationCategory, channel: NotificationChannel) {
-    const token = localStorage.getItem("hft_token");
-    if (!token) return;
+    const authToken = getToken();
+    if (!authToken) return;
     const key = `${category}:${channel}`;
     const next = !prefMap.get(key);
     setBusy(key);
@@ -77,7 +74,6 @@ export default function NotificationsPage() {
       const updated = prefs.map((p) =>
         p.category === category && p.channel === channel ? { ...p, enabled: next } : p
       );
-      // Ensure we send all prefs with this one flipped
       const payload = CATEGORIES.flatMap((cat) =>
         CHANNELS.map((ch) => ({
           category: cat,
@@ -85,10 +81,10 @@ export default function NotificationsPage() {
           enabled:
             cat === category && ch === channel
               ? next
-              : (prefMap.get(`${cat}:${ch}`) ?? (ch === "in_app")),
+              : (prefMap.get(`${cat}:${ch}`) ?? ch === "in_app"),
         }))
       );
-      await api.updateNotificationPreferences(token, payload);
+      await api.updateNotificationPreferences(authToken, payload);
       setPrefs(
         updated.length
           ? updated.map((p) =>
@@ -96,7 +92,7 @@ export default function NotificationsPage() {
             )
           : prefs
       );
-      await refresh(token);
+      await refresh(authToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update preferences");
     } finally {
@@ -105,12 +101,12 @@ export default function NotificationsPage() {
   }
 
   async function markRead(id: string) {
-    const token = localStorage.getItem("hft_token");
-    if (!token) return;
+    const authToken = getToken();
+    if (!authToken) return;
     setBusy(id);
     try {
-      await api.markNotificationRead(token, id);
-      await refresh(token);
+      await api.markNotificationRead(authToken, id);
+      await refresh(authToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to mark read");
     } finally {
@@ -119,12 +115,12 @@ export default function NotificationsPage() {
   }
 
   async function markAll() {
-    const token = localStorage.getItem("hft_token");
-    if (!token) return;
+    const authToken = getToken();
+    if (!authToken) return;
     setBusy("all");
     try {
-      await api.markAllNotificationsRead(token);
-      await refresh(token);
+      await api.markAllNotificationsRead(authToken);
+      await refresh(authToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to mark all read");
     } finally {
@@ -132,125 +128,136 @@ export default function NotificationsPage() {
     }
   }
 
-  if (!user) {
+  if (loading || !user) {
     return (
-      <main className="shell">
-        <p className="muted">Loading…</p>
-      </main>
+      <AppShell showGuru={isGuru}>
+        <LoadingScreen label="Loading notifications" />
+      </AppShell>
     );
   }
 
-  const isGuru = user.roles.includes("GURU") || user.roles.includes("ADMIN");
-
   return (
-    <main className="shell">
-      <AppNav showGuru={isGuru} />
-
-      <section className="hero">
-        <h1>Notifications</h1>
-        <p className="muted">
-          In-app inbox plus email / SMS / push preferences. Trade fills and risk blocks land here.
-          {unread > 0 ? ` · ${unread} unread` : ""}
-        </p>
-      </section>
-
-      {error && <p className="error">{error}</p>}
-
-      <section className="panel" style={{ marginTop: "1.5rem" }}>
-        <div className="account-head">
-          <h2 style={{ margin: 0 }}>Inbox</h2>
-          <button className="btn secondary" type="button" disabled={busy === "all" || unread === 0} onClick={markAll}>
+    <AppShell showGuru={isGuru}>
+      <PageHeader
+        title="Notifications"
+        description={`In-app inbox plus email / SMS / push preferences. Trade fills and risk blocks land here.${unread > 0 ? ` · ${unread} unread` : ""}`}
+        actions={
+          <Button
+            variant="secondary"
+            type="button"
+            disabled={busy === "all" || unread === 0}
+            onClick={markAll}
+          >
             Mark all read
-          </button>
-        </div>
-        {items.length === 0 ? (
-          <p className="muted">No notifications yet. Emit a trade signal to generate some.</p>
-        ) : (
-          <div className="account-list" style={{ marginTop: "1rem" }}>
-            {items.map((n) => (
-              <div
-                key={n.id}
-                className="account-card"
-                style={{ opacity: n.read ? 0.7 : 1, borderColor: n.read ? undefined : "var(--accent)" }}
-              >
-                <div className="account-head">
-                  <div>
-                    <strong>{n.title}</strong>
-                    <span className="chip" style={{ marginLeft: "0.5rem" }}>
-                      {n.category}
-                    </span>
-                    {!n.read && (
-                      <span className="badge-working" style={{ marginLeft: "0.5rem" }}>
-                        New
-                      </span>
-                    )}
-                    <p className="muted" style={{ margin: "0.35rem 0 0" }}>
-                      {n.body}
-                    </p>
-                    <p className="muted" style={{ margin: 0, fontSize: "0.8rem" }}>
+          </Button>
+        }
+      />
+
+      {error && (
+        <Alert variant="destructive" className="mb-6">
+          {error}
+        </Alert>
+      )}
+
+      <Card className="mb-6">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Bell className="h-5 w-5 text-primary" aria-hidden />
+            Inbox
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {items.length === 0 ? (
+            <EmptyState
+              title="No notifications yet"
+              description="Emit a trade signal to generate some."
+            />
+          ) : (
+            <div className="space-y-3">
+              {items.map((n) => (
+                <div
+                  key={n.id}
+                  className={`flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-start sm:justify-between ${
+                    n.read ? "border-border opacity-70" : "border-primary/40 bg-primary/5"
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-medium">{n.title}</p>
+                      <Badge variant="secondary">{n.category}</Badge>
+                      {!n.read && <Badge variant="default">New</Badge>}
+                    </div>
+                    <p className="text-sm text-muted-foreground">{n.body}</p>
+                    <p className="text-xs text-muted-foreground">
                       {new Date(n.created_at).toLocaleString()}
                     </p>
                   </div>
                   {!n.read && (
-                    <button
-                      className="btn secondary"
+                    <Button
+                      variant="secondary"
                       type="button"
+                      size="sm"
                       disabled={busy === n.id}
                       onClick={() => markRead(n.id)}
                     >
                       Mark read
-                    </button>
+                    </Button>
                   )}
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
 
-      <section className="panel" style={{ marginTop: "1.25rem" }}>
-        <h2>Channel preferences</h2>
-        <p className="muted" style={{ marginTop: 0 }}>
-          Email / SMS / push use console providers locally (logged server-side). Swap for
-          SendGrid / Twilio / FCM later.
-        </p>
-        <div style={{ overflowX: "auto" }}>
-          <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
-            <thead>
-              <tr>
-                <th style={{ textAlign: "left", padding: "0.5rem" }}>Category</th>
+      <Card>
+        <CardHeader>
+          <CardTitle>Channel preferences</CardTitle>
+          <CardDescription>
+            Email / SMS / push use console providers locally (logged server-side). Swap for
+            SendGrid / Twilio / FCM later.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <THead>
+              <TR>
+                <TH scope="col">Category</TH>
                 {CHANNELS.map((ch) => (
-                  <th key={ch} style={{ textAlign: "center", padding: "0.5rem" }}>
+                  <TH key={ch} scope="col" className="text-center">
                     {ch}
-                  </th>
+                  </TH>
                 ))}
-              </tr>
-            </thead>
-            <tbody>
+              </TR>
+            </THead>
+            <TBody>
               {CATEGORIES.map((cat) => (
-                <tr key={cat} style={{ borderTop: "1px solid var(--border)" }}>
-                  <td style={{ padding: "0.65rem 0.5rem", fontWeight: 600 }}>{cat}</td>
+                <TR key={cat}>
+                  <TH scope="row" className="font-semibold normal-case">
+                    {cat}
+                  </TH>
                   {CHANNELS.map((ch) => {
                     const key = `${cat}:${ch}`;
                     const enabled = prefMap.get(key) ?? false;
                     return (
-                      <td key={ch} style={{ textAlign: "center", padding: "0.5rem" }}>
+                      <TD key={ch} className="text-center">
                         <input
                           type="checkbox"
                           checked={enabled}
                           disabled={busy === key}
                           onChange={() => togglePref(cat, ch)}
                           aria-label={`${cat} ${ch}`}
+                          className="h-4 w-4 rounded border-input accent-primary"
                         />
-                      </td>
+                      </TD>
                     );
                   })}
-                </tr>
+                </TR>
               ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </main>
+            </TBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </AppShell>
   );
 }

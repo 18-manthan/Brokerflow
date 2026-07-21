@@ -2,8 +2,20 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AppNav } from "@/components/AppNav";
+import { MessageSquare, Ticket } from "lucide-react";
+import { AppShell } from "@/components/layout/app-shell";
+import { Alert } from "@/components/ui/alert";
+import { Badge, statusBadgeVariant } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Field } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { LoadingScreen } from "@/components/ui/loading-screen";
+import { PageHeader } from "@/components/ui/page-header";
+import { Textarea } from "@/components/ui/textarea";
 import { api, type DisputeTicket, type User } from "@/lib/api";
+import { LOGIN_PATH } from "@/lib/auth";
 
 export default function SupportPage() {
   const router = useRouter();
@@ -20,7 +32,7 @@ export default function SupportPage() {
   useEffect(() => {
     const token = localStorage.getItem("hft_token");
     if (!token) {
-      router.replace("/");
+      router.replace(LOGIN_PATH);
       return;
     }
     api
@@ -31,7 +43,7 @@ export default function SupportPage() {
       })
       .catch(() => {
         localStorage.removeItem("hft_token");
-        router.replace("/");
+        router.replace(LOGIN_PATH);
       });
   }, [router]);
 
@@ -54,62 +66,94 @@ export default function SupportPage() {
 
   if (!user) {
     return (
-      <main className="shell">
-        <p className="muted">Loading…</p>
-      </main>
+      <AppShell signedIn={false}>
+        <LoadingScreen label="Loading support" />
+      </AppShell>
     );
   }
 
   return (
-    <main className="shell">
-      <AppNav showGuru={isGuru} showAdmin={isAdmin} />
+    <AppShell showGuru={isGuru} showAdmin={isAdmin}>
+      <PageHeader
+        title="Support"
+        description="Open a dispute or support ticket. Admins triage these in the Admin console."
+      />
 
-      <section className="hero">
-        <h1>Support</h1>
-        <p className="muted">Open a dispute or support ticket. Admins triage these in the Admin console.</p>
-      </section>
+      {error && (
+        <Alert variant="destructive" className="mb-6">
+          {error}
+        </Alert>
+      )}
 
-      {error && <p className="error">{error}</p>}
+      <Card className="mb-8">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <MessageSquare className="h-4 w-4 text-primary" aria-hidden />
+            New ticket
+          </CardTitle>
+          <CardDescription>Describe your issue and our team will review it.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="grid max-w-lg gap-4">
+            <Field label="Subject">
+              <Input
+                placeholder="Brief summary of the issue"
+                value={subject}
+                onChange={(e) => setSubject(e.target.value)}
+              />
+            </Field>
+            <Field label="Description">
+              <Textarea
+                placeholder="Describe the issue…"
+                rows={4}
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+              />
+            </Field>
+            <div>
+              <Button
+                type="button"
+                disabled={busy || subject.length < 3 || body.length < 5}
+                onClick={submit}
+              >
+                {busy ? "Sending…" : "Submit ticket"}
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
-      <section className="panel" style={{ marginTop: "1.5rem" }}>
-        <h2>New ticket</h2>
-        <div style={{ display: "grid", gap: "0.75rem", maxWidth: "32rem" }}>
-          <input
-            placeholder="Subject"
-            value={subject}
-            onChange={(e) => setSubject(e.target.value)}
-          />
-          <textarea
-            placeholder="Describe the issue…"
-            rows={4}
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-          />
-          <button
-            type="button"
-            className="btn"
-            disabled={busy || subject.length < 3 || body.length < 5}
-            onClick={submit}
-          >
-            {busy ? "Sending…" : "Submit ticket"}
-          </button>
-        </div>
-      </section>
-
-      <section className="panel" style={{ marginTop: "1.5rem" }}>
-        <h2>Your tickets</h2>
-        {tickets.length === 0 ? (
-          <p className="muted">No tickets yet.</p>
-        ) : (
-          <ul style={{ paddingLeft: "1.25rem" }}>
-            {tickets.map((t) => (
-              <li key={t.id}>
-                <strong>{t.subject}</strong> · {t.status} · {new Date(t.created_at).toLocaleString()}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-    </main>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Ticket className="h-4 w-4 text-primary" aria-hidden />
+            Your tickets
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {tickets.length === 0 ? (
+            <EmptyState
+              icon={Ticket}
+              title="No tickets yet"
+              description="Submit a ticket above if you need help with billing, disputes, or platform issues."
+            />
+          ) : (
+            <ul className="divide-y divide-border">
+              {tickets.map((t) => (
+                <li key={t.id} className="flex flex-col gap-1 py-4 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <p className="font-medium">{t.subject}</p>
+                    <p className="text-sm text-muted-foreground">
+                      {new Date(t.created_at).toLocaleString()}
+                    </p>
+                  </div>
+                  <Badge variant={statusBadgeVariant(t.status)}>{t.status}</Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
+    </AppShell>
   );
 }

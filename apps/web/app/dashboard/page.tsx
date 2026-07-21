@@ -3,7 +3,16 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AppNav } from "@/components/AppNav";
+import { Building2, Layers, TrendingUp } from "lucide-react";
+import { AppShell } from "@/components/layout/app-shell";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { LoadingScreen } from "@/components/ui/loading-screen";
+import { PageHeader } from "@/components/ui/page-header";
+import { StatCard } from "@/components/ui/stat-card";
 import {
   api,
   type BrokerAccount,
@@ -11,6 +20,8 @@ import {
   type Position,
   type User,
 } from "@/lib/api";
+import { LOGIN_PATH } from "@/lib/auth";
+import { cn } from "@/lib/utils";
 
 function DashboardContent() {
   const router = useRouter();
@@ -44,7 +55,7 @@ function DashboardContent() {
   useEffect(() => {
     const authToken = localStorage.getItem("hft_token");
     if (!authToken) {
-      router.replace("/");
+      router.replace(LOGIN_PATH);
       return;
     }
     api
@@ -114,9 +125,9 @@ function DashboardContent() {
 
   if (!user) {
     return (
-      <main className="shell">
-        {error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}
-      </main>
+      <AppShell signedIn={false}>
+        {error ? <Alert variant="destructive">{error}</Alert> : <LoadingScreen label="Loading dashboard" />}
+      </AppShell>
     );
   }
 
@@ -124,319 +135,276 @@ function DashboardContent() {
   const paperReady = brokers.some((b) => b.broker_id === "paper" && b.oauth_ready);
   const isGuru = user.roles.some((r) => r === "GURU" || r === "ADMIN");
 
+  const modules = [
+    {
+      title: "Module 1 · Identity",
+      description: `Signed in as ${user.full_name} (${user.email}) · ${user.roles.join(", ")}`,
+      cta: <span className="text-sm text-muted-foreground">Done</span>,
+    },
+    {
+      title: "Module 2 · Brokers",
+      description:
+        accounts.length === 0
+          ? "No linked accounts yet — link paper trading to continue."
+          : `${accounts.length} linked account${accounts.length === 1 ? "" : "s"} · sync & positions ready.`,
+      cta:
+        accounts.length === 0 ? (
+          <Button type="button" size="sm" onClick={linkPaper} disabled={!paperReady || busy === "link"}>
+            {busy === "link" ? "Starting…" : "Link paper"}
+          </Button>
+        ) : (
+          <Link href="#broker-accounts" className={cn(buttonVariants({ variant: "link", size: "sm" }))}>
+            Manage accounts
+          </Link>
+        ),
+    },
+    {
+      title: "Module 3 · Marketplace",
+      description: `Browse & subscribe to guru strategies${
+        activeSubs > 0
+          ? ` · ${activeSubs} active subscription${activeSubs === 1 ? "" : "s"}`
+          : " · no active subscriptions yet"
+      }.`,
+      cta: (
+        <Link href="/marketplace" className={cn(buttonVariants({ variant: "link", size: "sm" }))}>
+          Open marketplace
+        </Link>
+      ),
+    },
+    {
+      title: "Module 4 · Orders",
+      description: "Execution / OMS — view orders from strategy signals on your broker.",
+      cta: (
+        <Link href="/orders" className={cn(buttonVariants({ variant: "link", size: "sm" }))}>
+          View orders
+        </Link>
+      ),
+    },
+    {
+      title: "Module 5 · Portfolio",
+      description: "Aggregated balances, holdings, equity curve, and CSV report.",
+      cta: (
+        <Link href="/portfolio" className={cn(buttonVariants({ variant: "link", size: "sm" }))}>
+          Open portfolio
+        </Link>
+      ),
+    },
+    {
+      title: "Module 6 · Risk",
+      description: "Pre-trade limits, compliance ledger, breach alerts — gates execution orders.",
+      cta: (
+        <Link href="/risk" className={cn(buttonVariants({ variant: "link", size: "sm" }))}>
+          Risk settings
+        </Link>
+      ),
+    },
+    {
+      title: "Module 7 · Notifications",
+      description: "In-app inbox, channel preferences, trade/risk alerts via console email/SMS/push.",
+      cta: (
+        <Link href="/notifications" className={cn(buttonVariants({ variant: "link", size: "sm" }))}>
+          Open alerts
+        </Link>
+      ),
+    },
+    {
+      title: "Module 8 · Billing",
+      description: "Subscription invoices, 20% platform commission, guru payouts (console payments).",
+      cta: (
+        <Link href="/billing" className={cn(buttonVariants({ variant: "link", size: "sm" }))}>
+          Open billing
+        </Link>
+      ),
+    },
+    {
+      title: "Module 9 · AI / Analytics",
+      description: "Strategy scoring & trust scores, backtests, recommendations, anomaly flags.",
+      cta: (
+        <Link href="/ai" className={cn(buttonVariants({ variant: "link", size: "sm" }))}>
+          Open AI lab
+        </Link>
+      ),
+    },
+    {
+      title: "Module 10 · Admin",
+      description: "Health dashboard, strategy moderation, dispute tickets, user suspend/verify.",
+      cta: (
+        <Link href="/admin" className={cn(buttonVariants({ variant: "link", size: "sm" }))}>
+          Open admin
+        </Link>
+      ),
+    },
+  ];
+
   return (
-    <main className="shell">
-      <AppNav showGuru={isGuru} showAdmin={Boolean(user?.roles.includes("ADMIN"))} />
+    <AppShell showGuru={isGuru} showAdmin={Boolean(user?.roles.includes("ADMIN"))}>
+      <PageHeader
+        title={`Welcome, ${user.full_name}`}
+        description={`${user.email} · ${user.roles.join(", ")}`}
+      />
 
-      <section className="hero">
-        <h1>Welcome, {user.full_name}</h1>
-        <p className="muted">
-          {user.email} · {user.roles.join(", ")}
-        </p>
-      </section>
+      {error && (
+        <Alert variant="destructive" className="mb-6">
+          {error}
+        </Alert>
+      )}
 
-      {error && <p className="error">{error}</p>}
-
-      <div className="card-grid">
-        <div className="stat">
-          <div className="label">Connected brokers</div>
-          <div className="value">{accounts.length}</div>
-        </div>
-        <div className="stat">
-          <div className="label">Active strategies</div>
-          <div className="value">{activeSubs}</div>
-        </div>
-        <div className="stat">
-          <div className="label">Open positions</div>
-          <div className="value">{openPositions}</div>
-        </div>
+      <div className="mb-8 grid gap-4 sm:grid-cols-3">
+        <StatCard label="Connected brokers" value={accounts.length} icon={Building2} />
+        <StatCard label="Active strategies" value={activeSubs} icon={TrendingUp} />
+        <StatCard label="Open positions" value={openPositions} icon={Layers} />
       </div>
 
-      <section className="panel" style={{ marginTop: "1.75rem" }} id="platform-status">
-        <h2>Platform status</h2>
-        <p className="muted" style={{ marginTop: 0 }}>
-          Modules 1–10 are live — what&apos;s working on this platform right now.
-        </p>
-
-        <div className="module-status-list">
-          <div className="module-status-row">
-            <div>
-              <div className="module-status-head">
-                <strong>Module 1 · Identity</strong>
-                <span className="badge-working">Working</span>
-              </div>
-              <p className="muted">
-                Signed in as {user.full_name} ({user.email}) · {user.roles.join(", ")}
-              </p>
-            </div>
-            <span className="module-status-cta muted">Done</span>
-          </div>
-
-          <div className="module-status-row">
-            <div>
-              <div className="module-status-head">
-                <strong>Module 2 · Brokers</strong>
-                <span className="badge-working">Working</span>
-              </div>
-              <p className="muted">
-                {accounts.length === 0
-                  ? "No linked accounts yet — link paper trading to continue."
-                  : `${accounts.length} linked account${accounts.length === 1 ? "" : "s"} · sync & positions ready.`}
-              </p>
-            </div>
-            <span className="module-status-cta">
-              {accounts.length === 0 ? (
-                <button type="button" onClick={linkPaper} disabled={!paperReady || busy === "link"}>
-                  {busy === "link" ? "Starting…" : "Link paper"}
-                </button>
-              ) : (
-                <a href="#broker-accounts">Manage accounts</a>
-              )}
-            </span>
-          </div>
-
-          <div className="module-status-row">
-            <div>
-              <div className="module-status-head">
-                <strong>Module 3 · Marketplace</strong>
-                <span className="badge-working">Working</span>
-              </div>
-              <p className="muted">
-                Browse & subscribe to guru strategies
-                {activeSubs > 0
-                  ? ` · ${activeSubs} active subscription${activeSubs === 1 ? "" : "s"}`
-                  : " · no active subscriptions yet"}
-                .
-              </p>
-            </div>
-            <Link className="module-status-cta" href="/marketplace">
-              Open marketplace
-            </Link>
-          </div>
-
-          <div className="module-status-row">
-            <div>
-              <div className="module-status-head">
-                <strong>Module 4 · Orders</strong>
-                <span className="badge-working">Working</span>
-              </div>
-              <p className="muted">
-                Execution / OMS — view orders from strategy signals on your broker.
-              </p>
-            </div>
-            <Link className="module-status-cta" href="/orders">
-              View orders
-            </Link>
-          </div>
-
-          <div className="module-status-row">
-            <div>
-              <div className="module-status-head">
-                <strong>Module 5 · Portfolio</strong>
-                <span className="badge-working">Working</span>
-              </div>
-              <p className="muted">
-                Aggregated balances, holdings, equity curve, and CSV report.
-              </p>
-            </div>
-            <Link className="module-status-cta" href="/portfolio">
-              Open portfolio
-            </Link>
-          </div>
-
-          <div className="module-status-row">
-            <div>
-              <div className="module-status-head">
-                <strong>Module 6 · Risk</strong>
-                <span className="badge-working">Working</span>
-              </div>
-              <p className="muted">
-                Pre-trade limits, compliance ledger, breach alerts — gates execution orders.
-              </p>
-            </div>
-            <Link className="module-status-cta" href="/risk">
-              Risk settings
-            </Link>
-          </div>
-
-          <div className="module-status-row">
-            <div>
-              <div className="module-status-head">
-                <strong>Module 7 · Notifications</strong>
-                <span className="badge-working">Working</span>
-              </div>
-              <p className="muted">
-                In-app inbox, channel preferences, trade/risk alerts via console email/SMS/push.
-              </p>
-            </div>
-            <Link className="module-status-cta" href="/notifications">
-              Open alerts
-            </Link>
-          </div>
-
-          <div className="module-status-row">
-            <div>
-              <div className="module-status-head">
-                <strong>Module 8 · Billing</strong>
-                <span className="badge-working">Working</span>
-              </div>
-              <p className="muted">
-                Subscription invoices, 20% platform commission, guru payouts (console payments).
-              </p>
-            </div>
-            <Link className="module-status-cta" href="/billing">
-              Open billing
-            </Link>
-          </div>
-
-          <div className="module-status-row">
-            <div>
-              <div className="module-status-head">
-                <strong>Module 9 · AI / Analytics</strong>
-                <span className="badge-working">Working</span>
-              </div>
-              <p className="muted">
-                Strategy scoring &amp; trust scores, backtests, recommendations, anomaly flags.
-              </p>
-            </div>
-            <Link className="module-status-cta" href="/ai">
-              Open AI lab
-            </Link>
-          </div>
-
-          <div className="module-status-row">
-            <div>
-              <div className="module-status-head">
-                <strong>Module 10 · Admin</strong>
-                <span className="badge-working">Working</span>
-              </div>
-              <p className="muted">
-                Health dashboard, strategy moderation, dispute tickets, user suspend/verify.
-              </p>
-            </div>
-            <Link className="module-status-cta" href="/admin">
-              Open admin
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      <section className="panel" style={{ marginTop: "1.75rem" }} id="broker-accounts">
-        <h2>Broker accounts</h2>
-        <p className="muted" style={{ marginTop: 0 }}>
-          Link a brokerage via OAuth. Paper trading is available now; live brokers come next.
-        </p>
-
-        <div className="row" style={{ marginBottom: "1rem" }}>
-          <button className="btn" onClick={linkPaper} disabled={!paperReady || busy === "link"}>
-            {busy === "link" ? "Starting…" : "Link Paper Trading"}
-          </button>
-        </div>
-
-        {accounts.length === 0 ? (
-          <p className="muted">No linked accounts yet.</p>
-        ) : (
-          <div className="account-list">
-            {accounts.map((acct) => (
-              <div key={acct.id} className="account-card">
-                <div className="account-head">
-                  <div>
-                    <strong>{acct.display_name || acct.broker_id}</strong>
-                    <div className="muted">
-                      {acct.broker_id} · {acct.external_account_id} · {acct.status}
-                    </div>
-                  </div>
-                  <div className="row">
-                    <button
-                      className="btn secondary"
-                      onClick={() => syncAccount(acct.id)}
-                      disabled={busy === `sync-${acct.id}`}
-                    >
-                      {busy === `sync-${acct.id}` ? "Syncing…" : "Sync"}
-                    </button>
-                    <button
-                      className="btn secondary"
-                      onClick={() => unlinkAccount(acct.id)}
-                      disabled={busy === `unlink-${acct.id}`}
-                    >
-                      Unlink
-                    </button>
-                  </div>
+      <Card className="mb-8" id="platform-status">
+        <CardHeader>
+          <CardTitle>Platform status</CardTitle>
+          <CardDescription>Modules 1–10 are live — what&apos;s working on this platform right now.</CardDescription>
+        </CardHeader>
+        <CardContent className="divide-y divide-border p-0">
+          {modules.map((mod) => (
+            <div
+              key={mod.title}
+              className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold">{mod.title}</span>
+                  <Badge variant="success">Working</Badge>
                 </div>
+                <p className="text-sm text-muted-foreground">{mod.description}</p>
+              </div>
+              <div className="shrink-0">{mod.cta}</div>
+            </div>
+          ))}
+        </CardContent>
+      </Card>
 
-                {acct.balance && (
-                  <div className="card-grid" style={{ marginTop: "0.85rem" }}>
-                    <div className="stat">
-                      <div className="label">Cash</div>
-                      <div className="value">
-                        {acct.balance.currency} {acct.balance.cash.toLocaleString()}
+      <Card id="broker-accounts">
+        <CardHeader>
+          <CardTitle>Broker accounts</CardTitle>
+          <CardDescription>
+            Link a brokerage via OAuth. Paper trading is available now; live brokers come next.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div>
+            <Button onClick={linkPaper} disabled={!paperReady || busy === "link"}>
+              {busy === "link" ? "Starting…" : "Link Paper Trading"}
+            </Button>
+          </div>
+
+          {accounts.length === 0 ? (
+            <EmptyState
+              icon={Building2}
+              title="No linked accounts yet"
+              description="Link a paper trading account to start syncing balances and positions."
+              action={
+                <Button onClick={linkPaper} disabled={!paperReady || busy === "link"}>
+                  {busy === "link" ? "Starting…" : "Link Paper Trading"}
+                </Button>
+              }
+            />
+          ) : (
+            <div className="space-y-4">
+              {accounts.map((acct) => (
+                <Card key={acct.id}>
+                  <CardContent className="space-y-4 pt-6">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <p className="font-semibold">{acct.display_name || acct.broker_id}</p>
+                        <p className="text-sm text-muted-foreground">
+                          {acct.broker_id} · {acct.external_account_id} · {acct.status}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => syncAccount(acct.id)}
+                          disabled={busy === `sync-${acct.id}`}
+                        >
+                          {busy === `sync-${acct.id}` ? "Syncing…" : "Sync"}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => unlinkAccount(acct.id)}
+                          disabled={busy === `unlink-${acct.id}`}
+                        >
+                          Unlink
+                        </Button>
                       </div>
                     </div>
-                    <div className="stat">
-                      <div className="label">Buying power</div>
-                      <div className="value">
-                        {acct.balance.buying_power.toLocaleString()}
+
+                    {acct.balance && (
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        <StatCard
+                          label="Cash"
+                          value={`${acct.balance.currency} ${acct.balance.cash.toLocaleString()}`}
+                          className="p-4"
+                        />
+                        <StatCard
+                          label="Buying power"
+                          value={acct.balance.buying_power.toLocaleString()}
+                          className="p-4"
+                        />
+                        <StatCard
+                          label="Equity"
+                          value={acct.balance.equity.toLocaleString()}
+                          className="p-4"
+                        />
                       </div>
-                    </div>
-                    <div className="stat">
-                      <div className="label">Equity</div>
-                      <div className="value">{acct.balance.equity.toLocaleString()}</div>
-                    </div>
-                  </div>
-                )}
+                    )}
 
-                <div style={{ marginTop: "0.85rem" }}>
-                  <div className="muted" style={{ marginBottom: "0.35rem" }}>
-                    Positions
-                  </div>
-                  {(positionsByAccount[acct.id] ?? []).length === 0 ? (
-                    <p className="muted" style={{ margin: 0 }}>
-                      No open positions.
-                    </p>
-                  ) : (
-                    <ul className="position-list">
-                      {(positionsByAccount[acct.id] ?? []).map((p) => (
-                        <li key={`${acct.id}-${p.symbol}`}>
-                          <strong>{p.symbol}</strong> · {p.side} {p.quantity} @{" "}
-                          {p.average_entry_price} · MV {p.market_value.toLocaleString()}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        <div style={{ marginTop: "1.25rem" }}>
-          <div className="muted" style={{ marginBottom: "0.5rem" }}>
-            Coming soon
-          </div>
-          <div className="row">
-            {brokers
-              .filter((b) => !b.oauth_ready)
-              .map((b) => (
-                <span key={b.broker_id} className="chip">
-                  {b.display_name}
-                </span>
+                    <div>
+                      <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                        Positions
+                      </p>
+                      {(positionsByAccount[acct.id] ?? []).length === 0 ? (
+                        <p className="text-sm text-muted-foreground">No open positions.</p>
+                      ) : (
+                        <ul className="space-y-2">
+                          {(positionsByAccount[acct.id] ?? []).map((p) => (
+                            <li
+                              key={`${acct.id}-${p.symbol}`}
+                              className="rounded-md border border-border bg-muted/30 px-3 py-2 text-sm"
+                            >
+                              <strong>{p.symbol}</strong> · {p.side} {p.quantity} @{" "}
+                              {p.average_entry_price} · MV {p.market_value.toLocaleString()}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </CardContent>
+                </Card>
               ))}
+            </div>
+          )}
+
+          <div>
+            <p className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Coming soon
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {brokers
+                .filter((b) => !b.oauth_ready)
+                .map((b) => (
+                  <Badge key={b.broker_id} variant="outline">
+                    {b.display_name}
+                  </Badge>
+                ))}
+            </div>
           </div>
-        </div>
-      </section>
-    </main>
+        </CardContent>
+      </Card>
+    </AppShell>
   );
 }
 
 export default function DashboardPage() {
   return (
-    <Suspense
-      fallback={
-        <main className="shell">
-          <p className="muted">Loading…</p>
-        </main>
-      }
-    >
+    <Suspense fallback={<LoadingScreen label="Loading dashboard" />}>
       <DashboardContent />
     </Suspense>
   );

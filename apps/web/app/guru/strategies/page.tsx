@@ -2,15 +2,26 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { AppNav } from "@/components/AppNav";
+import { Radio, Sparkles } from "lucide-react";
+import { AppShell } from "@/components/layout/app-shell";
+import { Alert } from "@/components/ui/alert";
+import { Badge, statusBadgeVariant } from "@/components/ui/badge";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Field } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { LoadingScreen } from "@/components/ui/loading-screen";
+import { PageHeader } from "@/components/ui/page-header";
+import { Select } from "@/components/ui/select";
+import { useRequireAuth } from "@/hooks/use-require-auth";
+import { getToken } from "@/lib/auth";
 import {
   api,
   type RiskLevel,
   type SignalSide,
   type Strategy,
   type TradeSignal,
-  type User,
 } from "@/lib/api";
 
 const emptyForm = {
@@ -30,8 +41,7 @@ const emptySignal = {
 };
 
 export default function GuruStrategiesPage() {
-  const router = useRouter();
-  const [user, setUser] = useState<User | null>(null);
+  const { user, token, loading, isGuru } = useRequireAuth();
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [form, setForm] = useState(emptyForm);
   const [signalForm, setSignalForm] = useState(emptySignal);
@@ -39,8 +49,6 @@ export default function GuruStrategiesPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-
-  const token = typeof window !== "undefined" ? localStorage.getItem("hft_token") : null;
 
   const refresh = useCallback(async (authToken: string) => {
     const list = await api.listMyStrategies(authToken);
@@ -53,26 +61,11 @@ export default function GuruStrategiesPage() {
   }, []);
 
   useEffect(() => {
-    const authToken = localStorage.getItem("hft_token");
-    if (!authToken) {
-      router.replace("/");
-      return;
-    }
-    api
-      .me(authToken)
-      .then(async (me) => {
-        if (!me.roles.some((r) => r === "GURU" || r === "ADMIN")) {
-          setError("Guru role required");
-          return;
-        }
-        setUser(me);
-        await refresh(authToken);
-      })
-      .catch(() => {
-        localStorage.removeItem("hft_token");
-        router.replace("/");
-      });
-  }, [router, refresh]);
+    if (!token || !user || !isGuru) return;
+    refresh(token).catch((err) => {
+      setError(err instanceof Error ? err.message : "Failed to load strategies");
+    });
+  }, [token, user, isGuru, refresh]);
 
   function startEdit(s: Strategy) {
     setEditingId(s.id);
@@ -158,253 +151,278 @@ export default function GuruStrategiesPage() {
     }
   }
 
-  if (!user && !error) {
+  if (loading || !user) {
     return (
-      <main className="shell">
-        <p className="muted">Loading…</p>
-      </main>
+      <AppShell showGuru>
+        <LoadingScreen label="Loading publishing console" />
+      </AppShell>
+    );
+  }
+
+  if (!isGuru) {
+    return (
+      <AppShell showGuru={false}>
+        <Alert variant="destructive">Guru role required</Alert>
+      </AppShell>
     );
   }
 
   const published = strategies.filter((s) => s.status === "published");
 
   return (
-    <main className="shell">
-      <AppNav showGuru />
+    <AppShell showGuru>
+      <PageHeader
+        title="Publishing console"
+        description="Create, edit, publish strategies, and emit trade signals."
+      />
 
-      <section className="hero">
-        <h1>Publishing console</h1>
-        <p>Create, edit, publish strategies, and emit trade signals.</p>
-      </section>
+      {error && (
+        <Alert variant="destructive" className="mb-6">
+          {error}
+        </Alert>
+      )}
 
-      {error && <p className="error">{error}</p>}
-
-      {user && (
-        <>
-          <section className="panel">
-            <h2>{editingId ? "Edit strategy" : "New strategy"}</h2>
-            <form className="form" onSubmit={onSubmit}>
-              <label>
-                Title
-                <input
-                  value={form.title}
-                  onChange={(e) => setForm({ ...form, title: e.target.value })}
-                  required
-                  minLength={3}
-                />
-              </label>
-              <label>
-                Description
-                <input
-                  value={form.description}
-                  onChange={(e) => setForm({ ...form, description: e.target.value })}
-                  required
-                  minLength={10}
-                />
-              </label>
-              <label>
-                Rules disclosure
-                <input
-                  value={form.rules_disclosure}
-                  onChange={(e) => setForm({ ...form, rules_disclosure: e.target.value })}
-                  required
-                  minLength={10}
-                />
-              </label>
-              <div className="row">
-                <label style={{ flex: 1 }}>
-                  Risk
-                  <select
-                    value={form.risk_level}
-                    onChange={(e) =>
-                      setForm({ ...form, risk_level: e.target.value as RiskLevel })
-                    }
-                  >
-                    <option value="low">Low</option>
-                    <option value="medium">Medium</option>
-                    <option value="high">High</option>
-                  </select>
-                </label>
-                <label style={{ flex: 1 }}>
-                  Monthly price
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={form.monthly_price}
-                    onChange={(e) => setForm({ ...form, monthly_price: e.target.value })}
-                  />
-                </label>
-              </div>
-              <label>
-                Tags (comma-separated)
-                <input
-                  value={form.tags}
-                  onChange={(e) => setForm({ ...form, tags: e.target.value })}
-                  placeholder="equities, momentum"
-                />
-              </label>
-              <div className="row">
-                <button className="btn" type="submit" disabled={busy === "save"}>
-                  {busy === "save" ? "Saving…" : editingId ? "Update" : "Create draft"}
-                </button>
-                {editingId && (
-                  <button className="btn secondary" type="button" onClick={resetForm}>
-                    Cancel edit
-                  </button>
-                )}
-              </div>
-            </form>
-          </section>
-
-          <section className="panel" style={{ marginTop: "1.25rem" }}>
-            <h2>Emit signal</h2>
-            <p className="muted" style={{ marginTop: 0 }}>
-              Fan-out a market order to active subscribers linked to a paper (or live) broker
-              account.
-            </p>
-            {published.length === 0 ? (
-              <p className="muted">Publish a strategy first.</p>
-            ) : (
-              <form className="form" onSubmit={onEmitSignal}>
-                <label>
-                  Strategy
-                  <select
-                    value={signalForm.strategy_id}
-                    onChange={(e) =>
-                      setSignalForm({ ...signalForm, strategy_id: e.target.value })
-                    }
+      <Card className="mb-6">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Sparkles className="h-5 w-5 text-primary" aria-hidden />
+                {editingId ? "Edit strategy" : "New strategy"}
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <form className="max-w-lg space-y-4" onSubmit={onSubmit}>
+                <Field label="Title">
+                  <Input
+                    value={form.title}
+                    onChange={(e) => setForm({ ...form, title: e.target.value })}
                     required
-                  >
-                    <option value="" disabled>
-                      Select strategy
-                    </option>
-                    {published.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.title} ({s.subscriber_count} subs)
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <div className="row">
-                  <label style={{ flex: 1 }}>
-                    Symbol
-                    <input
-                      value={signalForm.symbol}
+                    minLength={3}
+                  />
+                </Field>
+                <Field label="Description">
+                  <Input
+                    value={form.description}
+                    onChange={(e) => setForm({ ...form, description: e.target.value })}
+                    required
+                    minLength={10}
+                  />
+                </Field>
+                <Field label="Rules disclosure">
+                  <Input
+                    value={form.rules_disclosure}
+                    onChange={(e) => setForm({ ...form, rules_disclosure: e.target.value })}
+                    required
+                    minLength={10}
+                  />
+                </Field>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Risk">
+                    <Select
+                      value={form.risk_level}
                       onChange={(e) =>
-                        setSignalForm({ ...signalForm, symbol: e.target.value })
-                      }
-                      required
-                    />
-                  </label>
-                  <label style={{ flex: 1 }}>
-                    Side
-                    <select
-                      value={signalForm.side}
-                      onChange={(e) =>
-                        setSignalForm({
-                          ...signalForm,
-                          side: e.target.value as SignalSide,
-                        })
+                        setForm({ ...form, risk_level: e.target.value as RiskLevel })
                       }
                     >
-                      <option value="buy">Buy</option>
-                      <option value="sell">Sell</option>
-                    </select>
-                  </label>
-                  <label style={{ flex: 1 }}>
-                    Quantity
-                    <input
+                      <option value="low">Low</option>
+                      <option value="medium">Medium</option>
+                      <option value="high">High</option>
+                    </Select>
+                  </Field>
+                  <Field label="Monthly price">
+                    <Input
                       type="number"
-                      min={0.0001}
-                      step="any"
-                      value={signalForm.quantity}
+                      min={0}
+                      step="0.01"
+                      value={form.monthly_price}
+                      onChange={(e) => setForm({ ...form, monthly_price: e.target.value })}
+                    />
+                  </Field>
+                </div>
+                <Field label="Tags (comma-separated)">
+                  <Input
+                    value={form.tags}
+                    onChange={(e) => setForm({ ...form, tags: e.target.value })}
+                    placeholder="equities, momentum"
+                  />
+                </Field>
+                <div className="flex flex-wrap gap-2">
+                  <Button type="submit" disabled={busy === "save"}>
+                    {busy === "save" ? "Saving…" : editingId ? "Update" : "Create draft"}
+                  </Button>
+                  {editingId && (
+                    <Button variant="secondary" type="button" onClick={resetForm}>
+                      Cancel edit
+                    </Button>
+                  )}
+                </div>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card className="mb-6">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Radio className="h-5 w-5 text-primary" aria-hidden />
+                Emit signal
+              </CardTitle>
+              <CardDescription>
+                Fan-out a market order to active subscribers linked to a paper (or live) broker
+                account.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {published.length === 0 ? (
+                <EmptyState title="Publish a strategy first" />
+              ) : (
+                <form className="max-w-lg space-y-4" onSubmit={onEmitSignal}>
+                  <Field label="Strategy">
+                    <Select
+                      value={signalForm.strategy_id}
                       onChange={(e) =>
-                        setSignalForm({ ...signalForm, quantity: e.target.value })
+                        setSignalForm({ ...signalForm, strategy_id: e.target.value })
                       }
                       required
-                    />
-                  </label>
-                </div>
-                <button className="btn" type="submit" disabled={busy === "signal"}>
-                  {busy === "signal" ? "Emitting…" : "Emit signal"}
-                </button>
-              </form>
-            )}
-            {lastSignal && (
-              <div className="account-card" style={{ marginTop: "1rem" }}>
-                <strong>
-                  Signal {lastSignal.status} · {lastSignal.symbol} {lastSignal.side}{" "}
-                  {lastSignal.quantity}
-                </strong>
-                <div className="muted">
-                  {lastSignal.orders.length} child order(s) · client_signal_id{" "}
-                  {lastSignal.client_signal_id}
-                </div>
-                {lastSignal.orders.map((o) => (
-                  <div key={o.id} className="muted" style={{ marginTop: "0.35rem" }}>
-                    {o.status} · qty {o.filled_quantity}/{o.quantity}
-                    {o.average_fill_price != null ? ` @ ${o.average_fill_price}` : ""}
-                    {o.error_message ? ` · ${o.error_message}` : ""}
+                    >
+                      <option value="" disabled>
+                        Select strategy
+                      </option>
+                      {published.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.title} ({s.subscriber_count} subs)
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <div className="grid gap-4 sm:grid-cols-3">
+                    <Field label="Symbol">
+                      <Input
+                        value={signalForm.symbol}
+                        onChange={(e) =>
+                          setSignalForm({ ...signalForm, symbol: e.target.value })
+                        }
+                        required
+                      />
+                    </Field>
+                    <Field label="Side">
+                      <Select
+                        value={signalForm.side}
+                        onChange={(e) =>
+                          setSignalForm({
+                            ...signalForm,
+                            side: e.target.value as SignalSide,
+                          })
+                        }
+                      >
+                        <option value="buy">Buy</option>
+                        <option value="sell">Sell</option>
+                      </Select>
+                    </Field>
+                    <Field label="Quantity">
+                      <Input
+                        type="number"
+                        min={0.0001}
+                        step="any"
+                        value={signalForm.quantity}
+                        onChange={(e) =>
+                          setSignalForm({ ...signalForm, quantity: e.target.value })
+                        }
+                        required
+                      />
+                    </Field>
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
+                  <Button type="submit" disabled={busy === "signal"}>
+                    {busy === "signal" ? "Emitting…" : "Emit signal"}
+                  </Button>
+                </form>
+              )}
+              {lastSignal && (
+                <div className="mt-6 rounded-lg border border-border p-4">
+                  <p className="font-medium">
+                    Signal {lastSignal.status} · {lastSignal.symbol} {lastSignal.side}{" "}
+                    {lastSignal.quantity}
+                  </p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {lastSignal.orders.length} child order(s) · client_signal_id{" "}
+                    {lastSignal.client_signal_id}
+                  </p>
+                  {lastSignal.orders.map((o) => (
+                    <p key={o.id} className="mt-1 text-sm text-muted-foreground">
+                      <Badge variant={statusBadgeVariant(o.status)} className="mr-2">
+                        {o.status}
+                      </Badge>
+                      qty {o.filled_quantity}/{o.quantity}
+                      {o.average_fill_price != null ? ` @ ${o.average_fill_price}` : ""}
+                      {o.error_message ? ` · ${o.error_message}` : ""}
+                    </p>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+          </Card>
 
-          <section className="panel" style={{ marginTop: "1.25rem" }}>
-            <h2>Your strategies</h2>
-            {strategies.length === 0 ? (
-              <p className="muted">No strategies yet.</p>
-            ) : (
-              <div className="account-list">
-                {strategies.map((s) => (
-                  <div key={s.id} className="account-card">
-                    <div className="account-head">
-                      <div>
-                        <strong>{s.title}</strong>
-                        <div className="muted">
-                          {s.status} · {s.risk_level} · ${Number(s.monthly_price).toFixed(2)}/mo ·{" "}
-                          {s.subscriber_count} subscribers
+          <Card>
+            <CardHeader>
+              <CardTitle>Your strategies</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {strategies.length === 0 ? (
+                <EmptyState title="No strategies yet" />
+              ) : (
+                <div className="space-y-3">
+                  {strategies.map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex flex-col gap-4 rounded-lg border border-border p-4 sm:flex-row sm:items-center sm:justify-between"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="font-medium">{s.title}</p>
+                          <Badge variant={statusBadgeVariant(s.status)}>{s.status}</Badge>
                         </div>
+                        <p className="text-sm text-muted-foreground">
+                          {s.risk_level} · ${Number(s.monthly_price).toFixed(2)}/mo ·{" "}
+                          {s.subscriber_count} subscribers
+                        </p>
                       </div>
-                      <div className="row">
-                        <button className="btn secondary" onClick={() => startEdit(s)}>
+                      <div className="flex flex-wrap gap-2">
+                        <Button variant="secondary" size="sm" onClick={() => startEdit(s)}>
                           Edit
-                        </button>
+                        </Button>
                         {s.status === "published" && (
-                          <button
-                            className="btn secondary"
+                          <Button
+                            variant="secondary"
+                            size="sm"
                             onClick={() =>
                               setSignalForm((prev) => ({ ...prev, strategy_id: s.id }))
                             }
                           >
                             Emit signal
-                          </button>
+                          </Button>
                         )}
                         {s.status !== "published" && s.status !== "archived" && (
-                          <button
-                            className="btn"
+                          <Button
+                            size="sm"
                             onClick={() => publish(s.id)}
                             disabled={busy === `publish-${s.id}`}
                           >
                             {busy === `publish-${s.id}` ? "Publishing…" : "Publish"}
-                          </button>
+                          </Button>
                         )}
                         {s.status === "published" && (
-                          <Link className="btn secondary" href={`/marketplace/${s.id}`}>
+                          <Link
+                            href={`/marketplace/${s.id}`}
+                            className={buttonVariants({ variant: "secondary", size: "sm" })}
+                          >
                             View
                           </Link>
                         )}
                       </div>
                     </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </>
-      )}
-    </main>
+                  ))}
+                </div>
+              )}
+            </CardContent>
+      </Card>
+    </AppShell>
   );
 }

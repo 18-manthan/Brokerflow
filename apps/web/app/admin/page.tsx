@@ -1,8 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { AppNav } from "@/components/AppNav";
+import { Activity, Shield, Ticket, Users } from "lucide-react";
+import { AppShell } from "@/components/layout/app-shell";
+import { Alert } from "@/components/ui/alert";
+import { Badge, statusBadgeVariant } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Field } from "@/components/ui/label";
+import { Input } from "@/components/ui/input";
+import { LoadingScreen } from "@/components/ui/loading-screen";
+import { PageHeader } from "@/components/ui/page-header";
+import { Select } from "@/components/ui/select";
+import { useRequireAuth } from "@/hooks/use-require-auth";
+import { getToken } from "@/lib/auth";
 import {
   api,
   type DisputeTicket,
@@ -10,12 +22,10 @@ import {
   type ModerationCase,
   type OpsUser,
   type Strategy,
-  type User,
 } from "@/lib/api";
 
 export default function AdminPage() {
-  const router = useRouter();
-  const [user, setUser] = useState<User | null>(null);
+  const { user, token, loading, isAdmin } = useRequireAuth();
   const [health, setHealth] = useState<HealthDashboard | null>(null);
   const [cases, setCases] = useState<ModerationCase[]>([]);
   const [tickets, setTickets] = useState<DisputeTicket[]>([]);
@@ -26,12 +36,12 @@ export default function AdminPage() {
   const [modStrategyId, setModStrategyId] = useState("");
   const [modReason, setModReason] = useState("Needs compliance review");
 
-  const refresh = useCallback(async (token: string) => {
+  const refresh = useCallback(async (authToken: string) => {
     const [h, m, t, u, s] = await Promise.all([
-      api.getHealthDashboard(token),
-      api.listModeration(token),
-      api.listTickets(token),
-      api.listOpsUsers(token),
+      api.getHealthDashboard(authToken),
+      api.listModeration(authToken),
+      api.listTickets(authToken),
+      api.listOpsUsers(authToken),
       api.listMarketplaceStrategies({ sort: "newest" }),
     ]);
     setHealth(h);
@@ -43,43 +53,27 @@ export default function AdminPage() {
   }, []);
 
   useEffect(() => {
-    const token = localStorage.getItem("hft_token");
-    if (!token) {
-      router.replace("/");
-      return;
-    }
-    api
-      .me(token)
-      .then(async (me) => {
-        if (!me.roles.includes("ADMIN")) {
-          setError("Admin role required");
-          return;
-        }
-        setUser(me);
-        await refresh(token);
-      })
-      .catch((err) => {
-        setError(err instanceof Error ? err.message : "Failed to load");
-        localStorage.removeItem("hft_token");
-      });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [router]);
+    if (!token || !user || !isAdmin) return;
+    refresh(token).catch((err) => {
+      setError(err instanceof Error ? err.message : "Failed to load");
+    });
+  }, [token, user, isAdmin, refresh]);
 
   async function queueModeration() {
-    const token = localStorage.getItem("hft_token");
-    if (!token || !modStrategyId) return;
+    const authToken = getToken();
+    if (!authToken || !modStrategyId) return;
     const strat = strategies.find((s) => s.id === modStrategyId);
     if (!strat) return;
     setBusy("mod");
     setError(null);
     try {
-      await api.createModeration(token, {
+      await api.createModeration(authToken, {
         strategy_id: strat.id,
         strategy_title: strat.title,
         guru_user_id: strat.guru_user_id,
         reason: modReason,
       });
-      await refresh(token);
+      await refresh(authToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Moderation failed");
     } finally {
@@ -88,12 +82,12 @@ export default function AdminPage() {
   }
 
   async function resolve(caseId: string, status: "approved" | "rejected") {
-    const token = localStorage.getItem("hft_token");
-    if (!token) return;
+    const authToken = getToken();
+    if (!authToken) return;
     setBusy(caseId);
     try {
-      await api.resolveModeration(token, caseId, { status, reviewer_note: `Marked ${status}` });
-      await refresh(token);
+      await api.resolveModeration(authToken, caseId, { status, reviewer_note: `Marked ${status}` });
+      await refresh(authToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Resolve failed");
     } finally {
@@ -102,12 +96,12 @@ export default function AdminPage() {
   }
 
   async function setTicketStatus(ticketId: string, status: string) {
-    const token = localStorage.getItem("hft_token");
-    if (!token) return;
+    const authToken = getToken();
+    if (!authToken) return;
     setBusy(ticketId);
     try {
-      await api.updateTicket(token, ticketId, { status, admin_note: `Status → ${status}` });
-      await refresh(token);
+      await api.updateTicket(authToken, ticketId, { status, admin_note: `Status → ${status}` });
+      await refresh(authToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Ticket update failed");
     } finally {
@@ -116,12 +110,12 @@ export default function AdminPage() {
   }
 
   async function toggleActive(u: OpsUser) {
-    const token = localStorage.getItem("hft_token");
-    if (!token) return;
+    const authToken = getToken();
+    if (!authToken) return;
     setBusy(u.id);
     try {
-      await api.updateOpsUser(token, u.id, { is_active: !u.is_active });
-      await refresh(token);
+      await api.updateOpsUser(authToken, u.id, { is_active: !u.is_active });
+      await refresh(authToken);
     } catch (err) {
       setError(err instanceof Error ? err.message : "User update failed");
     } finally {
@@ -129,153 +123,242 @@ export default function AdminPage() {
     }
   }
 
-  if (!user && !error) {
+  if (loading || !user) {
     return (
-      <main className="shell">
-        <p className="muted">Loading…</p>
-      </main>
+      <AppShell showGuru showAdmin>
+        <LoadingScreen label="Loading admin console" />
+      </AppShell>
     );
   }
 
-  if (error && !user) {
+  if (!isAdmin) {
     return (
-      <main className="shell">
-        <AppNav />
-        <p className="error">{error}</p>
-      </main>
+      <div className="flex min-h-screen items-center justify-center bg-background px-4">
+        <Card className="w-full max-w-md">
+          <CardHeader>
+            <CardTitle>Access denied</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Alert variant="destructive">Admin role required</Alert>
+          </CardContent>
+        </Card>
+      </div>
     );
   }
 
   return (
-    <main className="shell">
-      <AppNav showGuru showAdmin />
+    <AppShell showGuru showAdmin>
+      <PageHeader
+        title="Admin console"
+        description="Platform health, strategy moderation, dispute tickets, and user controls."
+      />
 
-      <section className="hero">
-        <h1>Admin console</h1>
-        <p className="muted">
-          Platform health, strategy moderation, dispute tickets, and user controls.
-        </p>
-      </section>
+      {error && (
+        <Alert variant="destructive" className="mb-6">
+          {error}
+        </Alert>
+      )}
 
-      {error && <p className="error">{error}</p>}
+      <Card className="mb-6">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Activity className="h-5 w-5 text-primary" aria-hidden />
+            Health dashboard
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          {health ? (
+            <>
+              <p className="mb-4 text-sm">
+                Overall:{" "}
+                <Badge variant={statusBadgeVariant(health.overall)}>{health.overall}</Badge>
+                <span className="ml-2 text-muted-foreground">
+                  · checked {new Date(health.checked_at).toLocaleString()}
+                </span>
+              </p>
+              <ul className="space-y-2 text-sm">
+                {health.services.map((s) => (
+                  <li key={s.name} className="rounded-md border border-border px-3 py-2">
+                    <span className="font-medium">{s.name}</span>
+                    <Badge variant={statusBadgeVariant(s.status)} className="ml-2">
+                      {s.status}
+                    </Badge>
+                    {s.latency_ms != null && (
+                      <span className="text-muted-foreground"> ({s.latency_ms} ms)</span>
+                    )}
+                    {s.detail && <span className="text-muted-foreground"> — {s.detail}</span>}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <EmptyState title="No health data" />
+          )}
+        </CardContent>
+      </Card>
 
-      <section className="panel" style={{ marginTop: "1.5rem" }}>
-        <h2>Health dashboard</h2>
-        {health ? (
-          <>
-            <p>
-              Overall: <strong>{health.overall}</strong> · checked{" "}
-              {new Date(health.checked_at).toLocaleString()}
-            </p>
-            <ul style={{ paddingLeft: "1.25rem" }}>
-              {health.services.map((s) => (
-                <li key={s.name}>
-                  {s.name}: {s.status}
-                  {s.latency_ms != null ? ` (${s.latency_ms} ms)` : ""}
-                  {s.detail ? ` — ${s.detail}` : ""}
+      <Card className="mb-6">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Shield className="h-5 w-5 text-primary" aria-hidden />
+            Moderation
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+            <Field label="Strategy" className="min-w-[12rem] flex-1">
+              <Select value={modStrategyId} onChange={(e) => setModStrategyId(e.target.value)}>
+                <option value="">Strategy…</option>
+                {strategies.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.title}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Reason" className="min-w-[14rem] flex-1">
+              <Input value={modReason} onChange={(e) => setModReason(e.target.value)} />
+            </Field>
+            <Button
+              type="button"
+              onClick={queueModeration}
+              disabled={!modStrategyId || busy === "mod"}
+            >
+              {busy === "mod" ? "Queuing…" : "Queue review"}
+            </Button>
+          </div>
+          {cases.length === 0 ? (
+            <EmptyState title="No moderation cases" />
+          ) : (
+            <ul className="space-y-4">
+              {cases.map((c) => (
+                <li key={c.id} className="rounded-lg border border-border p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-medium">{c.strategy_title}</p>
+                    <Badge variant={statusBadgeVariant(c.status)}>{c.status}</Badge>
+                  </div>
+                  <p className="mt-1 text-sm text-muted-foreground">{c.reason}</p>
+                  {c.status === "pending" && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={busy === c.id}
+                        onClick={() => resolve(c.id, "approved")}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy === c.id}
+                        onClick={() => resolve(c.id, "rejected")}
+                      >
+                        Reject
+                      </Button>
+                    </div>
+                  )}
                 </li>
               ))}
             </ul>
-          </>
-        ) : (
-          <p className="muted">No health data.</p>
-        )}
-      </section>
+          )}
+        </CardContent>
+      </Card>
 
-      <section className="panel" style={{ marginTop: "1.5rem" }}>
-        <h2>Moderation</h2>
-        <div className="row" style={{ gap: "0.75rem", flexWrap: "wrap", marginBottom: "1rem" }}>
-          <select value={modStrategyId} onChange={(e) => setModStrategyId(e.target.value)}>
-            <option value="">Strategy…</option>
-            {strategies.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.title}
-              </option>
-            ))}
-          </select>
-          <input
-            value={modReason}
-            onChange={(e) => setModReason(e.target.value)}
-            style={{ minWidth: "14rem" }}
-          />
-          <button type="button" className="btn" onClick={queueModeration} disabled={!modStrategyId || busy === "mod"}>
-            {busy === "mod" ? "Queuing…" : "Queue review"}
-          </button>
-        </div>
-        {cases.length === 0 ? (
-          <p className="muted">No moderation cases.</p>
-        ) : (
-          <ul style={{ paddingLeft: "1.25rem" }}>
-            {cases.map((c) => (
-              <li key={c.id} style={{ marginBottom: "0.75rem" }}>
-                <strong>{c.strategy_title}</strong> · {c.status} · {c.reason}
-                {c.status === "pending" && (
-                  <span className="row" style={{ gap: "0.5rem", marginTop: "0.35rem" }}>
-                    <button type="button" className="btn" disabled={busy === c.id} onClick={() => resolve(c.id, "approved")}>
-                      Approve
-                    </button>
-                    <button type="button" className="btn secondary" disabled={busy === c.id} onClick={() => resolve(c.id, "rejected")}>
-                      Reject
-                    </button>
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <Card className="mb-6">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Ticket className="h-5 w-5 text-primary" aria-hidden />
+            Dispute tickets
+          </CardTitle>
+          <CardDescription>Traders open these from Support.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {tickets.length === 0 ? (
+            <EmptyState title="No tickets yet" description="Traders open them from Support." />
+          ) : (
+            <ul className="space-y-4">
+              {tickets.map((t) => (
+                <li key={t.id} className="rounded-lg border border-border p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="font-medium">{t.subject}</p>
+                    <Badge variant={statusBadgeVariant(t.status)}>{t.status}</Badge>
+                    <Badge variant="outline">{t.priority}</Badge>
+                  </div>
+                  <p className="mt-1 text-sm text-muted-foreground">{t.body}</p>
+                  {t.status !== "closed" && (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setTicketStatus(t.id, "in_progress")}
+                      >
+                        In progress
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => setTicketStatus(t.id, "resolved")}
+                      >
+                        Resolve
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setTicketStatus(t.id, "closed")}
+                      >
+                        Close
+                      </Button>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
-      <section className="panel" style={{ marginTop: "1.5rem" }}>
-        <h2>Dispute tickets</h2>
-        {tickets.length === 0 ? (
-          <p className="muted">No tickets yet — traders open them from Support.</p>
-        ) : (
-          <ul style={{ paddingLeft: "1.25rem" }}>
-            {tickets.map((t) => (
-              <li key={t.id} style={{ marginBottom: "0.75rem" }}>
-                <strong>{t.subject}</strong> · {t.status} · {t.priority}
-                <div className="muted" style={{ fontSize: "0.85rem" }}>
-                  {t.body}
-                </div>
-                {t.status !== "closed" && (
-                  <span className="row" style={{ gap: "0.5rem", marginTop: "0.35rem" }}>
-                    <button type="button" className="btn secondary" onClick={() => setTicketStatus(t.id, "in_progress")}>
-                      In progress
-                    </button>
-                    <button type="button" className="btn" onClick={() => setTicketStatus(t.id, "resolved")}>
-                      Resolve
-                    </button>
-                    <button type="button" className="btn secondary" onClick={() => setTicketStatus(t.id, "closed")}>
-                      Close
-                    </button>
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      <section className="panel" style={{ marginTop: "1.5rem" }}>
-        <h2>Users</h2>
-        <ul style={{ paddingLeft: "1.25rem" }}>
-          {users.map((u) => (
-            <li key={u.id} style={{ marginBottom: "0.5rem" }}>
-              {u.full_name} ({u.email}) · {u.roles.join(", ")} ·{" "}
-              {u.is_active ? "active" : "suspended"}
-              <button
-                type="button"
-                className="btn secondary"
-                style={{ marginLeft: "0.75rem" }}
-                disabled={busy === u.id}
-                onClick={() => toggleActive(u)}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Users className="h-5 w-5 text-primary" aria-hidden />
+            Users
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ul className="space-y-3">
+            {users.map((u) => (
+              <li
+                key={u.id}
+                className="flex flex-col gap-3 rounded-lg border border-border p-4 sm:flex-row sm:items-center sm:justify-between"
               >
-                {u.is_active ? "Suspend" : "Reactivate"}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
-    </main>
+                <div className="text-sm">
+                  <span className="font-medium">{u.full_name}</span>
+                  <span className="text-muted-foreground">
+                    {" "}
+                    ({u.email}) · {u.roles.join(", ")} ·{" "}
+                  </span>
+                  <Badge variant={u.is_active ? "success" : "destructive"}>
+                    {u.is_active ? "active" : "suspended"}
+                  </Badge>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy === u.id}
+                  onClick={() => toggleActive(u)}
+                >
+                  {u.is_active ? "Suspend" : "Reactivate"}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
+    </AppShell>
   );
 }
