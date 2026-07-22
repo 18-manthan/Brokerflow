@@ -2,6 +2,13 @@
 
 A guided walkthrough of what this platform is, who it is for, how each role works, and how the pieces fit together.
 
+End-to-end demo flow
+Trader → Dashboard → link paper broker
+Trader → Marketplace → subscribe to e.g. "RSI Mean Reversion — SPY"
+Guru → Strategy Studio → strategy is already automated (seeded)
+Wait ~15 min (or lower schedule_minutes in guru config) → algo evaluates market
+Trader → Notifications (order filled) + Orders (strategy name) + Subscriptions (P&L)
+Guru → Notifications ("Strategy signal: …")
 ---
 
 ## What this platform is

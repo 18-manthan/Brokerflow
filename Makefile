@@ -28,6 +28,7 @@ install: venv
 	.venv/bin/pip install -e packages/hft_shared
 	.venv/bin/pip install -e packages/hft_broker_sdk
 	.venv/bin/pip install -e packages/hft_market_data_sdk
+	.venv/bin/pip install -e packages/hft_strategy_engine
 	.venv/bin/pip install -e services/identity
 	.venv/bin/pip install -e services/broker
 	.venv/bin/pip install -e services/marketplace

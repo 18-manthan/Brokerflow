@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.auth import AuthUser
+from app.identity_client import fetch_user_name, fetch_user_names
 from app.models import (
     Review,
     RiskLevel,
@@ -20,10 +21,12 @@ from app.models import (
     SubscriptionStatus,
 )
 from app.schemas import (
+    AutomatedStrategyOut,
     PerformanceOut,
     PerformanceUpdate,
     ReviewCreate,
     ReviewOut,
+    StrategyConfigUpdate,
     StrategyCreate,
     StrategyOut,
     StrategyUpdate,
@@ -60,6 +63,7 @@ def _to_strategy_out(strategy: Strategy) -> StrategyOut:
     return StrategyOut(
         id=strategy.id,
         guru_user_id=strategy.guru_user_id,
+        guru_name=strategy.guru_name,
         title=strategy.title,
         slug=strategy.slug,
         description=strategy.description,
@@ -75,6 +79,12 @@ def _to_strategy_out(strategy: Strategy) -> StrategyOut:
         review_count=len(strategy.reviews or []),
         subscriber_count=_active_subscriber_count(strategy.subscriptions or []),
         performance=perf,
+        template_id=strategy.template_id,
+        config=dict(strategy.config or {}),
+        automation_enabled=bool(strategy.automation_enabled),
+        automation_paused=bool(strategy.automation_paused),
+        schedule_minutes=int(strategy.schedule_minutes or 15),
+        last_run_at=strategy.last_run_at,
     )
 
 
@@ -94,8 +104,10 @@ async def _get_strategy(db: AsyncSession, strategy_id: UUID) -> Strategy | None:
 
 
 async def create_strategy(db: AsyncSession, user: AuthUser, body: StrategyCreate) -> StrategyOut:
+    guru_name = await fetch_user_name(user.id)
     strategy = Strategy(
         guru_user_id=user.id,
+        guru_name=guru_name,
         title=body.title,
         slug=_slugify(body.title),
         description=body.description,
@@ -104,6 +116,10 @@ async def create_strategy(db: AsyncSession, user: AuthUser, body: StrategyCreate
         status=StrategyStatus.DRAFT,
         tags=body.tags,
         monthly_price=body.monthly_price,
+        template_id=body.template_id,
+        config=body.config or {},
+        automation_enabled=body.automation_enabled,
+        schedule_minutes=body.schedule_minutes,
     )
     strategy.performance = StrategyPerformance()
     db.add(strategy)
@@ -180,6 +196,86 @@ async def list_my_strategies(db: AsyncSession, user: AuthUser) -> list[StrategyO
         .order_by(Strategy.created_at.desc())
     )
     return [_to_strategy_out(s) for s in result.scalars().all()]
+
+
+async def update_strategy_config(
+    db: AsyncSession, user: AuthUser, strategy_id: UUID, body: StrategyConfigUpdate
+) -> StrategyOut:
+    strategy = await _get_strategy(db, strategy_id)
+    if strategy is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Strategy not found")
+    if strategy.guru_user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not the strategy owner")
+    strategy.template_id = body.template_id
+    strategy.config = body.config
+    strategy.automation_enabled = body.automation_enabled
+    strategy.schedule_minutes = body.schedule_minutes
+    await db.commit()
+    loaded = await _get_strategy(db, strategy_id)
+    assert loaded is not None
+    return _to_strategy_out(loaded)
+
+
+async def pause_automation(db: AsyncSession, user: AuthUser, strategy_id: UUID) -> StrategyOut:
+    strategy = await _get_strategy(db, strategy_id)
+    if strategy is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Strategy not found")
+    if strategy.guru_user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not the strategy owner")
+    strategy.automation_paused = True
+    await db.commit()
+    loaded = await _get_strategy(db, strategy_id)
+    assert loaded is not None
+    return _to_strategy_out(loaded)
+
+
+async def resume_automation(db: AsyncSession, user: AuthUser, strategy_id: UUID) -> StrategyOut:
+    strategy = await _get_strategy(db, strategy_id)
+    if strategy is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Strategy not found")
+    if strategy.guru_user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not the strategy owner")
+    strategy.automation_paused = False
+    await db.commit()
+    loaded = await _get_strategy(db, strategy_id)
+    assert loaded is not None
+    return _to_strategy_out(loaded)
+
+
+async def list_automated_strategies(db: AsyncSession) -> list[AutomatedStrategyOut]:
+    result = await db.execute(
+        select(Strategy).where(
+            Strategy.status == StrategyStatus.PUBLISHED,
+            Strategy.automation_enabled.is_(True),
+            Strategy.automation_paused.is_(False),
+            Strategy.template_id.isnot(None),
+        )
+    )
+    outs: list[AutomatedStrategyOut] = []
+    for s in result.scalars().all():
+        if not s.template_id:
+            continue
+        outs.append(
+            AutomatedStrategyOut(
+                id=s.id,
+                guru_user_id=s.guru_user_id,
+                title=s.title,
+                template_id=s.template_id,
+                config=dict(s.config or {}),
+                schedule_minutes=int(s.schedule_minutes or 15),
+                last_run_at=s.last_run_at,
+            )
+        )
+    return outs
+
+
+async def touch_strategy_run(db: AsyncSession, strategy_id: UUID) -> None:
+    result = await db.execute(select(Strategy).where(Strategy.id == strategy_id))
+    strategy = result.scalar_one_or_none()
+    if strategy is None:
+        return
+    strategy.last_run_at = datetime.now(UTC)
+    await db.commit()
 
 
 async def list_published_strategies(
@@ -322,6 +418,7 @@ async def list_my_subscriptions(db: AsyncSession, user: AuthUser) -> list[Subscr
                 created_at=sub.created_at,
                 cancelled_at=sub.cancelled_at,
                 strategy_title=sub.strategy.title if sub.strategy else None,
+                guru_name=sub.strategy.guru_name if sub.strategy else None,
             )
         )
     return outs
@@ -410,6 +507,7 @@ async def list_active_subscriptions_for_strategy(
             created_at=sub.created_at,
             cancelled_at=sub.cancelled_at,
             strategy_title=strategy.title,
+            guru_name=strategy.guru_name,
         )
         for sub in result.scalars().all()
     ]

@@ -12,20 +12,31 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingScreen } from "@/components/ui/loading-screen";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
-import { api, type ExecutionOrder, type User } from "@/lib/api";
+import { GuruByline } from "@/components/marketplace/guru-byline";
+import { api, type ExecutionOrder, type Strategy, type User } from "@/lib/api";
 import { LOGIN_PATH } from "@/lib/auth";
 
 export default function OrdersPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [orders, setOrders] = useState<ExecutionOrder[]>([]);
+  const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async (authToken: string) => {
-    const list = await api.listMyOrders(authToken);
+    const [list, marketplace] = await Promise.all([
+      api.listMyOrders(authToken),
+      api.listMarketplaceStrategies().catch(() => [] as Strategy[]),
+    ]);
     setOrders(list);
+    setStrategies(marketplace);
   }, []);
+
+  const strategyTitle = (strategyId: string) =>
+    strategies.find((s) => s.id === strategyId)?.title ?? strategyId.slice(0, 8);
+  const strategyGuru = (strategyId: string) =>
+    strategies.find((s) => s.id === strategyId)?.guru_name ?? null;
 
   useEffect(() => {
     const authToken = localStorage.getItem("hft_token");
@@ -61,7 +72,7 @@ export default function OrdersPage() {
 
   if (!user) {
     return (
-      <AppShell signedIn={false}>
+      <AppShell signedIn>
         <LoadingScreen label="Loading orders" />
       </AppShell>
     );
@@ -100,6 +111,7 @@ export default function OrdersPage() {
             <Table>
               <THead>
                 <TR>
+                  <TH>Strategy</TH>
                   <TH>Symbol</TH>
                   <TH>Side / Qty</TH>
                   <TH>Status</TH>
@@ -111,6 +123,12 @@ export default function OrdersPage() {
               <TBody>
                 {orders.map((o) => (
                   <TR key={o.id}>
+                    <TD className="max-w-[180px]">
+                      <div className="truncate text-sm font-medium" title={strategyTitle(o.strategy_id)}>
+                        {strategyTitle(o.strategy_id)}
+                      </div>
+                      <GuruByline name={strategyGuru(o.strategy_id)} className="mt-0.5" />
+                    </TD>
                     <TD className="font-medium">{o.symbol}</TD>
                     <TD>
                       {o.side.toUpperCase()} {o.quantity}

@@ -22,6 +22,13 @@ class Settings(BaseSettings):
         default="dev-execution-service-key-change-me",
         validation_alias="EXECUTION_SERVICE_KEY",
     )
+    strategy_runner_enabled: bool = Field(default=True, validation_alias="STRATEGY_RUNNER_ENABLED")
+    strategy_runner_interval_seconds: int = Field(default=60, validation_alias="STRATEGY_RUNNER_INTERVAL_SECONDS")
+    market_data_provider: str = Field(default="twelve_data", validation_alias="MARKET_DATA_PROVIDER")
+    finnhub_api_key: str = Field(default="", validation_alias="FINNHUB_API_KEY")
+    alpha_vantage_api_key: str = Field(default="", validation_alias="ALPHA_VANTAGE_API_KEY")
+    twelve_data_api_key: str = Field(default="", validation_alias="TWELVE_DATA_API_KEY")
+    market_data_allow_synthetic: bool = Field(default=False, validation_alias="MARKET_DATA_ALLOW_SYNTHETIC")
     cors_origins: list[str] = ["http://localhost:3000", "http://localhost:3002"]
 
 

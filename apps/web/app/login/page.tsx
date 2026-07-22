@@ -15,11 +15,13 @@ import { Field } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { api } from "@/lib/api";
-import { getToken, setToken } from "@/lib/auth";
+import { getToken } from "@/lib/auth";
+import { useAuth } from "@/contexts/auth-context";
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { setSession } = useAuth();
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -52,7 +54,7 @@ function LoginForm() {
         });
       }
       const { access_token } = await api.login({ email, password });
-      setToken(access_token);
+      await setSession(access_token);
       router.push("/dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");

@@ -273,8 +273,14 @@ def list_market_providers():
 
 
 async def get_market_quote(symbol: str, provider: str | None = None):
-    return await fetch_quote(symbol, provider=provider)
+    try:
+        return await fetch_quote(symbol, provider=provider)
+    except MarketDataError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
 
 async def get_market_bars(symbol: str, days: int, provider: str | None = None):
-    return await fetch_daily_bars(symbol, days, provider=provider)
+    try:
+        return await fetch_daily_bars(symbol, days, provider=provider)
+    except MarketDataError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc

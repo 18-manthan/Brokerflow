@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import AuthUser, get_bearer_token, get_current_user, require_roles
 from app.db import get_db
 from app import service as execution_service
+from app import strategy_service
 from app.schemas import (
     AuditEventOut,
     OrderOut,
@@ -13,6 +14,10 @@ from app.schemas import (
     ReconciliationRunOut,
     SignalCreate,
     SignalOut,
+    StrategyBacktestRequest,
+    StrategyBacktestResult,
+    StrategyPnlOut,
+    SignalSummaryOut,
 )
 
 router = APIRouter(prefix="/execution", tags=["execution"])
@@ -26,6 +31,16 @@ async def create_signal(
     db: AsyncSession = Depends(get_db),
 ) -> SignalOut:
     return await execution_service.ingest_signal(db, user, body, bearer_token=bearer_token)
+
+
+@router.get("/strategies/{strategy_id}/signals", response_model=list[SignalSummaryOut])
+async def list_strategy_signals(
+    strategy_id: UUID,
+    limit: int = Query(default=30, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+) -> list[SignalSummaryOut]:
+    """Recent signals for chart markers — public read for marketplace demos."""
+    return await execution_service.list_signals_for_strategy(db, strategy_id, limit=limit)
 
 
 @router.get("/signals", response_model=list[SignalOut])
@@ -51,6 +66,22 @@ async def list_my_orders(
     db: AsyncSession = Depends(get_db),
 ) -> list[OrderOut]:
     return await execution_service.list_my_orders(db, user)
+
+
+@router.post("/strategies/backtest", response_model=StrategyBacktestResult)
+async def backtest_strategy(
+    body: StrategyBacktestRequest,
+    _: AuthUser = Depends(require_roles("GURU", "ADMIN")),
+) -> StrategyBacktestResult:
+    return await strategy_service.run_backtest(body)
+
+
+@router.get("/me/strategy-pnl", response_model=list[StrategyPnlOut])
+async def my_strategy_pnl(
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[StrategyPnlOut]:
+    return await strategy_service.compute_my_strategy_pnl(db, user)
 
 
 @router.get("/orders/{order_id}", response_model=OrderOut)

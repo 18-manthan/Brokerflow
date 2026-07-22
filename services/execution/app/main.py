@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import asyncio
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -7,13 +8,20 @@ from app.config import get_settings
 from app.db import Base, engine
 from app.routes import execution
 from app import models as _models  # noqa: F401 — register ORM metadata
+from app.strategy_runner import strategy_runner_loop
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    runner_task = asyncio.create_task(strategy_runner_loop())
     yield
+    runner_task.cancel()
+    try:
+        await runner_task
+    except asyncio.CancelledError:
+        pass
     await engine.dispose()
 
 

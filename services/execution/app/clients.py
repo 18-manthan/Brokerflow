@@ -31,14 +31,13 @@ class ActiveSubscription(dict):
 async def list_active_subscriptions(
     strategy_id: UUID,
     *,
-    bearer_token: str,
+    bearer_token: str | None = None,
 ) -> list[ActiveSubscription]:
     settings = get_settings()
     url = f"{settings.marketplace_service_url}/api/v1/marketplace/strategies/{strategy_id}/subscriptions"
-    headers = {
-        "Authorization": f"Bearer {bearer_token}",
-        "X-Service-Key": settings.execution_service_key,
-    }
+    headers: dict[str, str] = {"X-Service-Key": settings.execution_service_key}
+    if bearer_token:
+        headers["Authorization"] = f"Bearer {bearer_token}"
     async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await client.get(url, headers=headers)
     if resp.status_code >= 400:
@@ -158,5 +157,51 @@ async def dispatch_notification(
     try:
         async with httpx.AsyncClient(timeout=10.0) as client:
             await client.post(url, json=data, headers=headers)
+    except httpx.HTTPError:
+        return
+
+
+async def list_automated_strategies() -> list[dict[str, Any]]:
+    settings = get_settings()
+    url = f"{settings.marketplace_service_url}/api/v1/marketplace/strategies/automated"
+    headers = {"X-Service-Key": settings.execution_service_key}
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        resp = await client.get(url, headers=headers)
+    if resp.status_code >= 400:
+        return []
+    return resp.json()
+
+
+async def mark_strategy_ran(strategy_id: UUID) -> None:
+    settings = get_settings()
+    url = f"{settings.marketplace_service_url}/api/v1/marketplace/strategies/{strategy_id}/ran"
+    headers = {"X-Service-Key": settings.execution_service_key}
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            await client.post(url, headers=headers)
+    except httpx.HTTPError:
+        return
+
+
+async def push_strategy_performance(
+    strategy_id: UUID,
+    *,
+    sharpe: float,
+    max_drawdown: float,
+    win_rate: float,
+    trust_score: float,
+) -> None:
+    settings = get_settings()
+    url = f"{settings.marketplace_service_url}/api/v1/marketplace/strategies/{strategy_id}/performance"
+    headers = {"X-Service-Key": settings.execution_service_key}
+    body = {
+        "sharpe": sharpe,
+        "max_drawdown": max_drawdown,
+        "win_rate": win_rate,
+        "trust_score": trust_score,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            await client.put(url, json=body, headers=headers)
     except httpx.HTTPError:
         return

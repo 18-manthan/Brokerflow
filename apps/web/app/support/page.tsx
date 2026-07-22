@@ -66,7 +66,7 @@ export default function SupportPage() {
 
   if (!user) {
     return (
-      <AppShell signedIn={false}>
+      <AppShell signedIn>
         <LoadingScreen label="Loading support" />
       </AppShell>
     );

@@ -14,10 +14,13 @@ import { Input } from "@/components/ui/input";
 import { LoadingScreen } from "@/components/ui/loading-screen";
 import { PageHeader } from "@/components/ui/page-header";
 import { Select } from "@/components/ui/select";
-import { api, type RiskLevel, type Strategy, type User } from "@/lib/api";
+import { api, type RiskLevel, type Strategy } from "@/lib/api";
+import { useAuth } from "@/contexts/auth-context";
+import { PerformanceMetrics } from "@/components/marketplace/performance-metrics";
+import { GuruByline } from "@/components/marketplace/guru-byline";
 
 export default function MarketplacePage() {
-  const [user, setUser] = useState<User | null>(null);
+  const { user, token, isGuru } = useAuth();
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [q, setQ] = useState("");
   const [risk, setRisk] = useState<"" | RiskLevel>("");
@@ -25,9 +28,6 @@ export default function MarketplacePage() {
   const [tag, setTag] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-
-  const token = typeof window !== "undefined" ? localStorage.getItem("hft_token") : null;
-  const isGuru = user?.roles.some((r) => r === "GURU" || r === "ADMIN") ?? false;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -48,10 +48,6 @@ export default function MarketplacePage() {
   }, [q, risk, sort, tag]);
 
   useEffect(() => {
-    const authToken = localStorage.getItem("hft_token");
-    if (authToken) {
-      api.me(authToken).then(setUser).catch(() => setUser(null));
-    }
     load();
   }, [load]);
 
@@ -133,15 +129,20 @@ export default function MarketplacePage() {
               <Card className="h-full transition-shadow hover:shadow-elevated">
                 <CardHeader className="pb-3">
                   <div className="flex items-start justify-between gap-3">
-                    <CardTitle className="line-clamp-1 group-hover:text-primary">{s.title}</CardTitle>
+                    <div className="min-w-0">
+                      <CardTitle className="line-clamp-1 group-hover:text-primary">{s.title}</CardTitle>
+                      <GuruByline name={s.guru_name} className="mt-1" />
+                    </div>
                     <Badge variant={statusBadgeVariant(s.status)}>{s.status}</Badge>
                   </div>
                   <CardDescription>
                     {s.risk_level} · ${Number(s.monthly_price).toFixed(2)}/mo
                     {s.avg_rating != null && ` · ★ ${s.avg_rating}`} · {s.subscriber_count} subscribers
+                    {s.automation_enabled && !s.automation_paused && " · Automated"}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
+                  <PerformanceMetrics performance={s.performance} compact />
                   <p className="line-clamp-3 text-sm text-muted-foreground">
                     {s.description.slice(0, 160)}
                     {s.description.length > 160 ? "…" : ""}

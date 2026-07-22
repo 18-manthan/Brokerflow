@@ -11,6 +11,7 @@ import {
   ChevronRight,
   CreditCard,
   LayoutDashboard,
+  Layers,
   LifeBuoy,
   LineChart,
   LogOut,
@@ -20,7 +21,8 @@ import {
   Wallet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { clearToken, getToken, isAdminRole, isGuruRole, LOGIN_PATH, rolesFromToken } from "@/lib/auth";
+import { LOGIN_PATH, rolesFromToken, getToken, isAdminRole, isGuruRole } from "@/lib/auth";
+import { useAuth } from "@/contexts/auth-context";
 import { Brand } from "@/components/layout/brand";
 import { Button } from "@/components/ui/button";
 
@@ -40,6 +42,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     title: "Trading",
     items: [
       { href: "/marketplace", label: "Marketplace", icon: ShoppingBag },
+      { href: "/subscriptions", label: "Subscriptions", icon: Layers, signedInOnly: true },
       { href: "/orders", label: "Orders", icon: Activity, signedInOnly: true },
       { href: "/portfolio", label: "Portfolio", icon: Wallet, signedInOnly: true },
     ],
@@ -76,18 +79,24 @@ export function Sidebar({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const { clearSession } = useAuth();
   const [collapsed, setCollapsed] = useState(false);
   const [roles, setRoles] = useState<string[]>([]);
+  const [resolvedSignedIn, setResolvedSignedIn] = useState(false);
 
   useEffect(() => {
-    if (signedIn) setRoles(rolesFromToken(getToken()));
+    setResolvedSignedIn(signedIn);
   }, [signedIn]);
+
+  useEffect(() => {
+    if (resolvedSignedIn) setRoles(rolesFromToken(getToken()));
+  }, [resolvedSignedIn]);
 
   const isGuru = showGuru ?? isGuruRole(roles);
   const isAdmin = showAdmin ?? isAdminRole(roles);
 
   function logout() {
-    clearToken();
+    clearSession();
     router.replace(LOGIN_PATH);
   }
 
@@ -100,17 +109,17 @@ export function Sidebar({
     >
       <div className={cn("flex h-14 items-center border-b border-sidebar-border px-4", collapsed && "justify-center px-2")}>
         {collapsed ? (
-          <Link href={signedIn ? "/dashboard" : "/"} className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
+          <Link href={resolvedSignedIn ? "/dashboard" : "/"} className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
             B
           </Link>
         ) : (
-          <Brand href={signedIn ? "/dashboard" : "/"} inverted />
+          <Brand href={resolvedSignedIn ? "/dashboard" : "/"} inverted />
         )}
       </div>
 
       <nav className="flex-1 overflow-y-auto scrollbar-thin px-3 py-4">
         {NAV.map((group) => {
-          const items = group.items.filter((item) => !item.signedInOnly || signedIn);
+          const items = group.items.filter((item) => !item.signedInOnly || resolvedSignedIn);
           if (items.length === 0) return null;
           return (
             <div key={group.title} className="mb-6">
@@ -148,7 +157,7 @@ export function Sidebar({
           );
         })}
 
-        {signedIn && isGuru && (
+        {resolvedSignedIn && isGuru && (
           <div className="mb-6">
             {!collapsed && (
               <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-widest text-sidebar-muted">Guru</p>
@@ -170,7 +179,7 @@ export function Sidebar({
           </div>
         )}
 
-        {signedIn && isAdmin && (
+        {resolvedSignedIn && isAdmin && (
           <div className="mb-6">
             {!collapsed && (
               <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-widest text-sidebar-muted">Admin</p>
@@ -205,7 +214,7 @@ export function Sidebar({
           {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
           {!collapsed && <span className="ml-1">Collapse</span>}
         </Button>
-        {signedIn ? (
+        {resolvedSignedIn ? (
           <Button
             type="button"
             variant="ghost"

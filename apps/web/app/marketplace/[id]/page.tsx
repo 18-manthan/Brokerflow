@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { LoadingScreen } from "@/components/ui/loading-screen";
 import { PageHeader } from "@/components/ui/page-header";
 import { Select } from "@/components/ui/select";
+import { useAuth } from "@/contexts/auth-context";
 import { getToken, LOGIN_PATH } from "@/lib/auth";
 import {
   api,
@@ -20,13 +21,15 @@ import {
   type Review,
   type Strategy,
   type Subscription,
-  type User,
 } from "@/lib/api";
+import { PerformanceMetrics } from "@/components/marketplace/performance-metrics";
+import { GuruByline } from "@/components/marketplace/guru-byline";
+import { LivePriceChart } from "@/components/charts/live-price-chart-lazy";
 
 export default function StrategyDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
-  const [user, setUser] = useState<User | null>(null);
+  const { user, token, isGuru } = useAuth();
   const [strategy, setStrategy] = useState<Strategy | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
@@ -37,12 +40,13 @@ export default function StrategyDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
-  const token = typeof window !== "undefined" ? getToken() : null;
-  const isGuru = user?.roles.some((r) => r === "GURU" || r === "ADMIN") ?? false;
-
   const mySub = subscriptions.find(
     (s) => s.strategy_id === id && s.status === "active"
   );
+
+  const strategySymbol =
+    (typeof strategy?.config?.symbol === "string" && strategy.config.symbol) ||
+    "SPY";
 
   const load = useCallback(async () => {
     setError(null);
@@ -54,10 +58,8 @@ export default function StrategyDetailPage() {
       setStrategy(s);
       setReviews(revs);
 
-      const authToken = getToken();
+      const authToken = token ?? getToken();
       if (authToken) {
-        const me = await api.me(authToken);
-        setUser(me);
         const [subs, accts] = await Promise.all([
           api.listMySubscriptions(authToken),
           api.listBrokerAccounts(authToken).catch(() => [] as BrokerAccount[]),
@@ -69,7 +71,7 @@ export default function StrategyDetailPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load strategy");
     }
-  }, [id]);
+  }, [id, token]);
 
   useEffect(() => {
     load();
@@ -147,6 +149,47 @@ export default function StrategyDetailPage() {
             title={strategy.title}
             description={`${strategy.risk_level} risk · $${Number(strategy.monthly_price).toFixed(2)}/mo${strategy.avg_rating != null ? ` · ★ ${strategy.avg_rating} (${strategy.review_count})` : ""} · ${strategy.subscriber_count} subscribers`}
           />
+          <GuruByline name={strategy.guru_name} size="md" className="mb-6" />
+
+          <Card className="mb-6">
+            <CardHeader>
+              <CardTitle>Live market</CardTitle>
+              <CardDescription>
+                Real-time price for {strategySymbol} — the symbol this strategy monitors and trades.
+                Updates every ~12 seconds.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <LivePriceChart
+                symbol={strategySymbol}
+                token={token}
+                barDays={120}
+                height={360}
+                strategyId={strategy.id}
+                templateId={strategy.template_id}
+                config={strategy.config}
+                description={
+                  strategy.template_id
+                    ? `Template: ${strategy.template_id.replace(/_/g, " ")} — overlays match algo rules`
+                    : undefined
+                }
+              />
+            </CardContent>
+          </Card>
+
+          <Card className="mb-6">
+            <CardHeader>
+              <CardTitle>Backtested performance</CardTitle>
+              <CardDescription>
+                Platform-computed metrics from historical simulation of the disclosed rules.
+                {strategy.template_id && ` Template: ${strategy.template_id.replace(/_/g, " ")}.`}
+                {strategy.automation_enabled && !strategy.automation_paused && " Runs automatically for subscribers."}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <PerformanceMetrics performance={strategy.performance} />
+            </CardContent>
+          </Card>
 
           <Card className="mb-6">
             <CardHeader>

@@ -43,6 +43,7 @@ class Strategy(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     guru_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True, nullable=False)
+    guru_name: Mapped[str | None] = mapped_column(String(200), index=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     slug: Mapped[str] = mapped_column(String(220), unique=True, index=True, nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
@@ -55,6 +56,12 @@ class Strategy(Base):
     )
     tags: Mapped[list] = mapped_column(JSONB, default=list, nullable=False)
     monthly_price: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=Decimal("0.00"))
+    template_id: Mapped[str | None] = mapped_column(String(64), index=True)
+    config: Mapped[dict] = mapped_column(JSONB, default=dict, nullable=False)
+    automation_enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
+    automation_paused: Mapped[bool] = mapped_column(default=False, nullable=False)
+    schedule_minutes: Mapped[int] = mapped_column(Integer, default=15, nullable=False)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()

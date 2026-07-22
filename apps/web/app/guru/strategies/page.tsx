@@ -21,8 +21,12 @@ import {
   type RiskLevel,
   type SignalSide,
   type Strategy,
+  type StrategyBacktestResult,
+  type StrategyTemplate,
   type TradeSignal,
 } from "@/lib/api";
+import { PerformanceMetrics } from "@/components/marketplace/performance-metrics";
+import { LivePriceChart } from "@/components/charts/live-price-chart-lazy";
 
 const emptyForm = {
   title: "",
@@ -31,6 +35,7 @@ const emptyForm = {
   risk_level: "medium" as RiskLevel,
   tags: "",
   monthly_price: "0",
+  template_id: "rsi_mean_reversion",
 };
 
 const emptySignal = {
@@ -46,6 +51,13 @@ export default function GuruStrategiesPage() {
   const [form, setForm] = useState(emptyForm);
   const [signalForm, setSignalForm] = useState(emptySignal);
   const [lastSignal, setLastSignal] = useState<TradeSignal | null>(null);
+  const [templates, setTemplates] = useState<StrategyTemplate[]>([]);
+  const [configStrategyId, setConfigStrategyId] = useState("");
+  const [configTemplateId, setConfigTemplateId] = useState("rsi_mean_reversion");
+  const [configParams, setConfigParams] = useState<Record<string, string>>({});
+  const [automationEnabled, setAutomationEnabled] = useState(true);
+  const [scheduleMinutes, setScheduleMinutes] = useState("15");
+  const [backtestResult, setBacktestResult] = useState<StrategyBacktestResult | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -61,13 +73,41 @@ export default function GuruStrategiesPage() {
   }, []);
 
   useEffect(() => {
+    api.listStrategyTemplates().then(setTemplates).catch(() => setTemplates([]));
+  }, []);
+
+  useEffect(() => {
     if (!token || !user || !isGuru) return;
     refresh(token).catch((err) => {
       setError(err instanceof Error ? err.message : "Failed to load strategies");
     });
   }, [token, user, isGuru, refresh]);
 
-  function startEdit(s: Strategy) {
+  useEffect(() => {
+    const tpl = templates.find((t) => t.id === configTemplateId);
+    if (!tpl) return;
+    const next: Record<string, string> = {};
+    for (const p of tpl.params) {
+      next[p.key] = configParams[p.key] ?? String(p.default ?? "");
+    }
+    setConfigParams(next);
+  }, [configTemplateId, templates]);
+
+  useEffect(() => {
+    if (!configStrategyId) return;
+    const s = strategies.find((x) => x.id === configStrategyId);
+    if (!s) return;
+    if (s.template_id) setConfigTemplateId(s.template_id);
+    if (s.config) {
+      const cfg: Record<string, string> = {};
+      for (const [k, v] of Object.entries(s.config)) cfg[k] = String(v);
+      setConfigParams(cfg);
+    }
+    setAutomationEnabled(s.automation_enabled ?? false);
+    setScheduleMinutes(String(s.schedule_minutes ?? 15));
+  }, [configStrategyId, strategies]);
+
+  async function startEdit(s: Strategy) {
     setEditingId(s.id);
     setForm({
       title: s.title,
@@ -76,6 +116,7 @@ export default function GuruStrategiesPage() {
       risk_level: s.risk_level,
       tags: (s.tags || []).join(", "),
       monthly_price: String(s.monthly_price),
+      template_id: s.template_id || "rsi_mean_reversion",
     });
   }
 
@@ -99,6 +140,7 @@ export default function GuruStrategiesPage() {
         .map((t) => t.trim())
         .filter(Boolean),
       monthly_price: Number(form.monthly_price) || 0,
+      template_id: form.template_id,
     };
     try {
       if (editingId) {
@@ -124,6 +166,79 @@ export default function GuruStrategiesPage() {
       await refresh(token);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Publish failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveConfig(e: FormEvent) {
+    e.preventDefault();
+    if (!token || !configStrategyId) return;
+    setBusy("config");
+    setError(null);
+    const tpl = templates.find((t) => t.id === configTemplateId);
+    const config: Record<string, unknown> = {};
+    for (const p of tpl?.params ?? []) {
+      const raw = configParams[p.key] ?? "";
+      if (p.type === "int") config[p.key] = parseInt(raw, 10);
+      else if (p.type === "float") config[p.key] = parseFloat(raw);
+      else config[p.key] = raw;
+    }
+    try {
+      await api.updateStrategyConfig(token, configStrategyId, {
+        template_id: configTemplateId,
+        config,
+        automation_enabled: automationEnabled,
+        schedule_minutes: parseInt(scheduleMinutes, 10) || 15,
+      });
+      await refresh(token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Config save failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function runBacktest() {
+    if (!token) return;
+    setBusy("backtest");
+    setError(null);
+    const symbol = configParams.symbol || "SPY";
+    const config: Record<string, unknown> = {};
+    const tpl = templates.find((t) => t.id === configTemplateId);
+    for (const p of tpl?.params ?? []) {
+      const raw = configParams[p.key] ?? "";
+      if (p.type === "int") config[p.key] = parseInt(raw, 10);
+      else if (p.type === "float") config[p.key] = parseFloat(raw);
+      else config[p.key] = raw;
+    }
+    try {
+      const result = await api.backtestStrategy(token, {
+        template_id: configTemplateId,
+        symbol,
+        config,
+        days: 252,
+      });
+      setBacktestResult(result);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Backtest failed");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function togglePause(s: Strategy) {
+    if (!token) return;
+    setBusy(`pause-${s.id}`);
+    try {
+      if (s.automation_paused) {
+        await api.resumeStrategyAutomation(token, s.id);
+      } else {
+        await api.pauseStrategyAutomation(token, s.id);
+      }
+      await refresh(token);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Pause/resume failed");
     } finally {
       setBusy(null);
     }
@@ -172,8 +287,8 @@ export default function GuruStrategiesPage() {
   return (
     <AppShell showGuru>
       <PageHeader
-        title="Publishing console"
-        description="Create, edit, publish strategies, and emit trade signals."
+        title="Guru Strategy Studio"
+        description="Create strategies, configure automated algo rules, backtest, and publish to the marketplace."
       />
 
       {error && (
@@ -245,6 +360,18 @@ export default function GuruStrategiesPage() {
                     placeholder="equities, momentum"
                   />
                 </Field>
+                <Field label="Default template">
+                  <Select
+                    value={form.template_id}
+                    onChange={(e) => setForm({ ...form, template_id: e.target.value })}
+                  >
+                    {templates.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
                 <div className="flex flex-wrap gap-2">
                   <Button type="submit" disabled={busy === "save"}>
                     {busy === "save" ? "Saving…" : editingId ? "Update" : "Create draft"}
@@ -256,6 +383,141 @@ export default function GuruStrategiesPage() {
                   )}
                 </div>
               </form>
+            </CardContent>
+          </Card>
+
+          <Card className="mb-6">
+            <CardHeader>
+              <CardTitle>Automate strategy</CardTitle>
+              <CardDescription>
+                Pick a template, set parameters, backtest, and enable the background algo runner.
+                When enabled, signals emit automatically — subscribers get orders and notifications.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {strategies.length === 0 ? (
+                <EmptyState title="Create a strategy first" />
+              ) : (
+                <form className="max-w-2xl space-y-4" onSubmit={saveConfig}>
+                  <Field label="Strategy">
+                    <Select
+                      value={configStrategyId}
+                      onChange={(e) => setConfigStrategyId(e.target.value)}
+                      required
+                    >
+                      <option value="" disabled>
+                        Select strategy
+                      </option>
+                      {strategies.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.title} ({s.status})
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="Template">
+                    <Select
+                      value={configTemplateId}
+                      onChange={(e) => setConfigTemplateId(e.target.value)}
+                    >
+                      {templates.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {templates
+                      .find((t) => t.id === configTemplateId)
+                      ?.params.map((p) => (
+                        <Field key={p.key} label={p.label}>
+                          <Input
+                            value={configParams[p.key] ?? ""}
+                            onChange={(e) =>
+                              setConfigParams({ ...configParams, [p.key]: e.target.value })
+                            }
+                            required
+                          />
+                        </Field>
+                      ))}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="flex items-center gap-2 text-sm">
+                      <input
+                        type="checkbox"
+                        checked={automationEnabled}
+                        onChange={(e) => setAutomationEnabled(e.target.checked)}
+                        className="h-4 w-4 rounded border-input accent-primary"
+                      />
+                      Enable automation
+                    </label>
+                    <Field label="Check every (minutes)" className="w-40">
+                      <Input
+                        type="number"
+                        min={1}
+                        value={scheduleMinutes}
+                        onChange={(e) => setScheduleMinutes(e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="submit" disabled={busy === "config" || !configStrategyId}>
+                      {busy === "config" ? "Saving…" : "Save automation config"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={busy === "backtest"}
+                      onClick={runBacktest}
+                    >
+                      {busy === "backtest" ? "Running…" : "Run backtest"}
+                    </Button>
+                  </div>
+                  {backtestResult && (
+                    <div className="rounded-lg border border-border p-4 space-y-3">
+                      <p className="text-sm font-medium">
+                        Backtest: {backtestResult.symbol} · return{" "}
+                        {(backtestResult.total_return * 100).toFixed(2)}% · {backtestResult.trade_count}{" "}
+                        trades
+                      </p>
+                      <PerformanceMetrics
+                        performance={{
+                          sharpe: backtestResult.sharpe,
+                          max_drawdown: backtestResult.max_drawdown,
+                          win_rate: backtestResult.win_rate,
+                          trust_score: Math.min(
+                            100,
+                            backtestResult.sharpe * 20 + (1 - backtestResult.max_drawdown) * 30
+                          ),
+                        }}
+                      />
+                    </div>
+                  )}
+                </form>
+              )}
+              {configStrategyId && token && (
+                <div className="mt-8 border-t border-border pt-6">
+                  <p className="mb-3 text-sm font-medium">Live chart preview</p>
+                  <LivePriceChart
+                    symbol={(configParams.symbol || "SPY").toUpperCase()}
+                    token={token}
+                    strategyId={configStrategyId}
+                    templateId={configTemplateId}
+                    config={Object.fromEntries(
+                      Object.entries(configParams).map(([k, v]) => {
+                        const tpl = templates.find((t) => t.id === configTemplateId);
+                        const param = tpl?.params.find((p) => p.key === k);
+                        if (param?.type === "int") return [k, parseInt(v, 10)];
+                        if (param?.type === "float") return [k, parseFloat(v)];
+                        return [k, v];
+                      })
+                    )}
+                    height={360}
+                    description="Strategy overlays + buy/sell markers from automated signals"
+                  />
+                </div>
+              )}
             </CardContent>
           </Card>
 
@@ -382,21 +644,37 @@ export default function GuruStrategiesPage() {
                         <p className="text-sm text-muted-foreground">
                           {s.risk_level} · ${Number(s.monthly_price).toFixed(2)}/mo ·{" "}
                           {s.subscriber_count} subscribers
+                          {s.template_id && ` · ${s.template_id.replace(/_/g, " ")}`}
+                          {s.automation_enabled &&
+                            (s.automation_paused ? " · automation paused" : " · automated")}
                         </p>
+                        {s.performance && (
+                          <div className="pt-2">
+                            <PerformanceMetrics performance={s.performance} compact />
+                          </div>
+                        )}
                       </div>
                       <div className="flex flex-wrap gap-2">
                         <Button variant="secondary" size="sm" onClick={() => startEdit(s)}>
                           Edit
                         </Button>
+                        {s.status === "published" && s.automation_enabled && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => togglePause(s)}
+                            disabled={busy === `pause-${s.id}`}
+                          >
+                            {s.automation_paused ? "Resume algo" : "Pause algo"}
+                          </Button>
+                        )}
                         {s.status === "published" && (
                           <Button
                             variant="secondary"
                             size="sm"
-                            onClick={() =>
-                              setSignalForm((prev) => ({ ...prev, strategy_id: s.id }))
-                            }
+                            onClick={() => setConfigStrategyId(s.id)}
                           >
-                            Emit signal
+                            Configure
                           </Button>
                         )}
                         {s.status !== "published" && s.status !== "archived" && (

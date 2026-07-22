@@ -1,5 +1,6 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
@@ -21,6 +22,30 @@ class PerformanceUpdate(BaseModel):
     trust_score: float | None = None
 
 
+class StrategyConfigUpdate(BaseModel):
+    template_id: str = Field(min_length=1, max_length=64)
+    config: dict[str, Any] = Field(default_factory=dict)
+    automation_enabled: bool = False
+    schedule_minutes: int = Field(default=15, ge=1, le=1440)
+
+
+class TemplateParamOut(BaseModel):
+    key: str
+    label: str
+    type: str
+    default: Any
+    min: float | None = None
+    max: float | None = None
+
+
+class TemplateOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    category: str
+    params: list[TemplateParamOut]
+
+
 class StrategyCreate(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     description: str = Field(min_length=10)
@@ -28,6 +53,10 @@ class StrategyCreate(BaseModel):
     risk_level: RiskLevel = RiskLevel.MEDIUM
     tags: list[str] = Field(default_factory=list)
     monthly_price: Decimal = Field(default=Decimal("0.00"), ge=0)
+    template_id: str | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
+    automation_enabled: bool = False
+    schedule_minutes: int = Field(default=15, ge=1, le=1440)
 
     @field_validator("tags")
     @classmethod
@@ -42,6 +71,11 @@ class StrategyUpdate(BaseModel):
     risk_level: RiskLevel | None = None
     tags: list[str] | None = None
     monthly_price: Decimal | None = Field(default=None, ge=0)
+    template_id: str | None = None
+    config: dict[str, Any] | None = None
+    automation_enabled: bool | None = None
+    automation_paused: bool | None = None
+    schedule_minutes: int | None = Field(default=None, ge=1, le=1440)
 
     @field_validator("tags")
     @classmethod
@@ -54,6 +88,7 @@ class StrategyUpdate(BaseModel):
 class StrategyOut(BaseModel):
     id: UUID
     guru_user_id: UUID
+    guru_name: str | None = None
     title: str
     slug: str
     description: str
@@ -69,8 +104,24 @@ class StrategyOut(BaseModel):
     review_count: int = 0
     subscriber_count: int = 0
     performance: PerformanceOut | None = None
+    template_id: str | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
+    automation_enabled: bool = False
+    automation_paused: bool = False
+    schedule_minutes: int = 15
+    last_run_at: datetime | None = None
 
     model_config = {"from_attributes": True}
+
+
+class AutomatedStrategyOut(BaseModel):
+    id: UUID
+    guru_user_id: UUID
+    title: str
+    template_id: str
+    config: dict[str, Any]
+    schedule_minutes: int
+    last_run_at: datetime | None = None
 
 
 class SubscribeRequest(BaseModel):
@@ -86,6 +137,7 @@ class SubscriptionOut(BaseModel):
     created_at: datetime
     cancelled_at: datetime | None = None
     strategy_title: str | None = None
+    guru_name: str | None = None
 
     model_config = {"from_attributes": True}
 

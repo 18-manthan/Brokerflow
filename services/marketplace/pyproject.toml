@@ -16,6 +16,8 @@ dependencies = [
   "pydantic-settings>=2.7",
   "python-jose[cryptography]>=3.3",
   "httpx>=0.28",
+  "hft-strategy-engine",
+  "hft-market-data-sdk",
 ]
 
 [tool.setuptools.packages.find]

@@ -12,6 +12,7 @@ dependencies = [
   "uvicorn[standard]>=0.34",
   "httpx>=0.28",
   "pydantic-settings>=2.7",
+  "websockets>=14.0",
 ]
 
 [tool.setuptools.packages.find]

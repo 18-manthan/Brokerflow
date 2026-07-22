@@ -15,6 +15,10 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     marketplace_service_port: int = 3004
     billing_service_url: str = "http://localhost:3009"
+    identity_service_url: str = Field(
+        default="http://localhost:3001",
+        validation_alias="IDENTITY_SERVICE_URL",
+    )
     execution_service_key: str = Field(
         default="dev-execution-service-key-change-me",
         validation_alias="EXECUTION_SERVICE_KEY",

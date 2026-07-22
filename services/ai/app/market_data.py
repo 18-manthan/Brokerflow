@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import time
 from enum import Enum
+from typing import Any
 
 from hft_market_data_sdk import (
     AlphaVantageAdapter,
@@ -122,6 +125,36 @@ def _raise_unavailable(errors: list[str]) -> None:
     raise MarketDataError(f"Live market data unavailable: {detail}")
 
 
+_BARS_CACHE_TTL_SEC = 120.0
+_QUOTE_CACHE_TTL_SEC = 15.0
+_PROVIDER_MIN_INTERVAL_SEC = 0.4
+_cache: dict[str, tuple[float, Any]] = {}
+_provider_lock = asyncio.Lock()
+_last_provider_call_at = 0.0
+
+
+def _cache_get(key: str, ttl: float) -> Any | None:
+    entry = _cache.get(key)
+    if entry and time.monotonic() - entry[0] < ttl:
+        return entry[1]
+    return None
+
+
+def _cache_set(key: str, value: Any) -> None:
+    _cache[key] = (time.monotonic(), value)
+
+
+async def _throttle_provider_call() -> None:
+    """Serialize outbound market-data API calls to respect free-tier rate limits."""
+    global _last_provider_call_at
+    async with _provider_lock:
+        now = time.monotonic()
+        wait = _PROVIDER_MIN_INTERVAL_SEC - (now - _last_provider_call_at)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _last_provider_call_at = time.monotonic()
+
+
 async def fetch_daily_bars(
     symbol: str,
     days: int,
@@ -129,43 +162,69 @@ async def fetch_daily_bars(
     provider: str | None = None,
 ) -> tuple[list[DailyBar], str, list[str]]:
     """Return bars, provider used, and any provider errors encountered."""
+    sym = symbol.upper()
+    cache_key = f"bars:{sym}:{days}:{provider or 'default'}"
+    cached = _cache_get(cache_key, _BARS_CACHE_TTL_SEC)
+    if cached is not None:
+        return cached
+
     errors: list[str] = []
     for p in _provider_chain(provider):
         if p == MarketDataProvider.SYNTHETIC:
-            bars = await SyntheticAdapter().get_daily_bars(symbol, days)
-            return bars, p.value, errors
+            bars = await SyntheticAdapter().get_daily_bars(sym, days)
+            result = (bars, p.value, errors)
+            _cache_set(cache_key, result)
+            return result
         try:
+            await _throttle_provider_call()
             adapter = _adapter_for(p)
-            bars = await adapter.get_daily_bars(symbol, days)
+            bars = await adapter.get_daily_bars(sym, days)
             if len(bars) >= 2:
-                return bars, p.value, errors
+                result = (bars, p.value, errors)
+                _cache_set(cache_key, result)
+                return result
             errors.append(f"{p.value}: insufficient bars ({len(bars)})")
         except (MarketDataError, Exception) as exc:
             errors.append(f"{p.value}: {exc}")
 
     if _allow_synthetic():
-        bars = await SyntheticAdapter().get_daily_bars(symbol, days)
-        return bars, MarketDataProvider.SYNTHETIC.value, errors
+        bars = await SyntheticAdapter().get_daily_bars(sym, days)
+        result = (bars, MarketDataProvider.SYNTHETIC.value, errors)
+        _cache_set(cache_key, result)
+        return result
 
     _raise_unavailable(errors)
     raise AssertionError("unreachable")
 
 
 async def fetch_quote(symbol: str, *, provider: str | None = None) -> tuple[Quote, list[str]]:
+    sym = symbol.upper()
+    cache_key = f"quote:{sym}:{provider or 'default'}"
+    cached = _cache_get(cache_key, _QUOTE_CACHE_TTL_SEC)
+    if cached is not None:
+        return cached
+
     errors: list[str] = []
     for p in _provider_chain(provider):
         if p == MarketDataProvider.SYNTHETIC:
-            q = await SyntheticAdapter().get_quote(symbol)
-            return q, errors
+            q = await SyntheticAdapter().get_quote(sym)
+            result = (q, errors)
+            _cache_set(cache_key, result)
+            return result
         try:
+            await _throttle_provider_call()
             adapter = _adapter_for(p)
-            return await adapter.get_quote(symbol), errors
+            result = (await adapter.get_quote(sym), errors)
+            _cache_set(cache_key, result)
+            return result
         except (MarketDataError, Exception) as exc:
             errors.append(f"{p.value}: {exc}")
 
     if _allow_synthetic():
-        q = await SyntheticAdapter().get_quote(symbol)
-        return q, errors
+        q = await SyntheticAdapter().get_quote(sym)
+        result = (q, errors)
+        _cache_set(cache_key, result)
+        return result
 
     _raise_unavailable(errors)
     raise AssertionError("unreachable")

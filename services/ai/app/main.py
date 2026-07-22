@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import models as _models  # noqa: F401
 from app.config import get_settings
 from app.db import Base, engine
-from app.routes import ai
+from app.routes import ai, market_ws
 
 
 @asynccontextmanager
@@ -33,6 +33,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(ai.router, prefix="/api/v1")
+    app.include_router(market_ws.router, prefix="/api/v1/ai")
 
     @app.get("/health")
     async def health() -> dict[str, str]:

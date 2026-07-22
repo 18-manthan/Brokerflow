@@ -17,6 +17,21 @@ class SignalCreate(BaseModel):
     raw: dict | None = None
 
 
+class SignalSummaryOut(BaseModel):
+    """Public signal feed for strategy charts (no subscriber order details)."""
+
+    id: UUID
+    strategy_id: UUID
+    symbol: str
+    side: SignalSide
+    quantity: float
+    status: SignalStatus
+    created_at: datetime
+    raw: dict | None = None
+
+    model_config = {"from_attributes": True}
+
+
 class OrderOut(BaseModel):
     id: UUID
     signal_id: UUID
@@ -82,3 +97,37 @@ class ReconciliationRunOut(BaseModel):
     summary: dict | None
 
     model_config = {"from_attributes": True}
+
+
+class StrategyBacktestRequest(BaseModel):
+    template_id: str
+    symbol: str = Field(min_length=1, max_length=16)
+    config: dict = Field(default_factory=dict)
+    days: int = Field(default=252, ge=30, le=500)
+    starting_cash: float = Field(default=100_000.0, gt=0)
+
+
+class StrategyBacktestResult(BaseModel):
+    template_id: str
+    symbol: str
+    starting_cash: float
+    ending_equity: float
+    total_return: float
+    sharpe: float
+    max_drawdown: float
+    win_rate: float
+    trade_count: int
+    equity_curve: list[dict] = Field(default_factory=list)
+    trades: list[dict] = Field(default_factory=list)
+
+
+class StrategyPnlOut(BaseModel):
+    strategy_id: UUID
+    strategy_title: str | None = None
+    trade_count: int
+    filled_orders: int
+    buy_notional: float
+    sell_notional: float
+    realized_pnl: float
+    open_quantity: float
+    win_rate: float

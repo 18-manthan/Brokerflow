@@ -144,7 +144,7 @@ async def ingest_signal(
     user: AuthUser,
     body: SignalCreate,
     *,
-    bearer_token: str,
+    bearer_token: str | None = None,
 ) -> SignalOut:
     if body.order_type.value == "limit" and body.limit_price is None:
         raise HTTPException(
@@ -370,6 +370,43 @@ async def ingest_signal(
     loaded = await _get_signal(db, signal.id)
     assert loaded is not None
     return _signal_out(loaded)
+
+
+async def ingest_signal_automated(
+    db: AsyncSession,
+    *,
+    guru_user_id: UUID,
+    body: SignalCreate,
+) -> SignalOut:
+    user = AuthUser(id=guru_user_id, email="automation@brokerflow", roles=["GURU"])
+    return await ingest_signal(db, user, body, bearer_token=None)
+
+
+async def list_signals_for_strategy(
+    db: AsyncSession, strategy_id: UUID, *, limit: int = 50
+) -> list:
+    from app.schemas import SignalSummaryOut
+
+    result = await db.execute(
+        select(TradeSignal)
+        .where(TradeSignal.strategy_id == strategy_id)
+        .order_by(TradeSignal.created_at.desc())
+        .limit(limit)
+    )
+    signals = list(result.scalars().all())
+    return [
+        SignalSummaryOut(
+            id=s.id,
+            strategy_id=s.strategy_id,
+            symbol=s.symbol,
+            side=s.side,
+            quantity=s.quantity,
+            status=s.status,
+            created_at=s.created_at,
+            raw=s.raw,
+        )
+        for s in signals
+    ]
 
 
 async def list_signals(db: AsyncSession, user: AuthUser) -> list[SignalOut]:

@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Building2, Layers, TrendingUp } from "lucide-react";
+import { MarketWatchlist } from "@/components/market/market-watchlist-lazy";
 import { AppShell } from "@/components/layout/app-shell";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -18,6 +19,7 @@ import {
   type BrokerAccount,
   type BrokerInfo,
   type Position,
+  type Strategy,
   type User,
 } from "@/lib/api";
 import { LOGIN_PATH } from "@/lib/auth";
@@ -32,6 +34,8 @@ function DashboardContent() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [activeSubs, setActiveSubs] = useState(0);
+  const [watchSymbols, setWatchSymbols] = useState<string[]>(["SPY", "QQQ", "AAPL"]);
+  const [subscribedStrategies, setSubscribedStrategies] = useState<Strategy[]>([]);
 
   const token = typeof window !== "undefined" ? localStorage.getItem("hft_token") : null;
 
@@ -64,8 +68,12 @@ function DashboardContent() {
         setUser(me);
         await refreshBrokerData(authToken);
         try {
-          const subs = await api.listMySubscriptions(authToken);
+          const [subs, strategies] = await Promise.all([
+            api.listMySubscriptions(authToken),
+            api.listMarketplaceStrategies().catch(() => [] as Strategy[]),
+          ]);
           setActiveSubs(subs.filter((s) => s.status === "active").length);
+          setSubscribedStrategies(strategies);
         } catch {
           setActiveSubs(0);
         }
@@ -75,6 +83,21 @@ function DashboardContent() {
         localStorage.removeItem("hft_token");
       });
   }, [router, refreshBrokerData]);
+
+  useEffect(() => {
+    const fromPositions = Object.values(positionsByAccount)
+      .flat()
+      .map((p) => p.symbol);
+    const fromStrategies = subscribedStrategies
+      .map((st) => {
+        const sym = st.config?.symbol;
+        return typeof sym === "string" ? sym : null;
+      })
+      .filter(Boolean) as string[];
+    setWatchSymbols(
+      [...new Set(["SPY", "QQQ", "AAPL", ...fromPositions, ...fromStrategies])].slice(0, 8)
+    );
+  }, [positionsByAccount, subscribedStrategies]);
 
   async function linkPaper() {
     if (!token) return;
@@ -125,7 +148,7 @@ function DashboardContent() {
 
   if (!user) {
     return (
-      <AppShell signedIn={false}>
+      <AppShell signedIn>
         {error ? <Alert variant="destructive">{error}</Alert> : <LoadingScreen label="Loading dashboard" />}
       </AppShell>
     );
@@ -255,7 +278,15 @@ function DashboardContent() {
         <StatCard label="Open positions" value={openPositions} icon={Layers} />
       </div>
 
-      <Card className="mb-8" id="platform-status">
+      {token && (
+        <MarketWatchlist
+          token={token}
+          symbols={watchSymbols}
+          description="Real-time quotes from your market data provider. Includes your positions and subscribed strategy symbols."
+        />
+      )}
+
+      {/* <Card className="mb-8" id="platform-status">
         <CardHeader>
           <CardTitle>Platform status</CardTitle>
           <CardDescription>Modules 1–10 are live — what&apos;s working on this platform right now.</CardDescription>
@@ -277,7 +308,7 @@ function DashboardContent() {
             </div>
           ))}
         </CardContent>
-      </Card>
+      </Card> */}
 
       <Card id="broker-accounts">
         <CardHeader>

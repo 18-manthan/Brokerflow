@@ -8,17 +8,35 @@ from app.db import get_db
 from app.models import RiskLevel
 from app import service as marketplace_service
 from app.schemas import (
+    AutomatedStrategyOut,
     PerformanceUpdate,
     ReviewCreate,
     ReviewOut,
+    StrategyConfigUpdate,
     StrategyCreate,
     StrategyOut,
     StrategyUpdate,
     SubscribeRequest,
     SubscriptionOut,
+    TemplateOut,
 )
 
 router = APIRouter(prefix="/marketplace", tags=["marketplace"])
+
+
+@router.get("/templates", response_model=list[TemplateOut])
+async def list_templates() -> list[TemplateOut]:
+    from hft_strategy_engine.templates import template_catalog
+
+    return [TemplateOut.model_validate(t) for t in template_catalog()]
+
+
+@router.get("/strategies/automated", response_model=list[AutomatedStrategyOut])
+async def list_automated(
+    _: AuthUser | None = Depends(require_guru_admin_or_execution_service),
+    db: AsyncSession = Depends(get_db),
+) -> list[AutomatedStrategyOut]:
+    return await marketplace_service.list_automated_strategies(db)
 
 
 @router.get("/strategies", response_model=list[StrategyOut])
@@ -84,6 +102,43 @@ async def publish_strategy(
     db: AsyncSession = Depends(get_db),
 ) -> StrategyOut:
     return await marketplace_service.publish_strategy(db, user, strategy_id)
+
+
+@router.put("/strategies/{strategy_id}/config", response_model=StrategyOut)
+async def put_strategy_config(
+    strategy_id: UUID,
+    body: StrategyConfigUpdate,
+    user: AuthUser = Depends(require_roles("GURU", "ADMIN")),
+    db: AsyncSession = Depends(get_db),
+) -> StrategyOut:
+    return await marketplace_service.update_strategy_config(db, user, strategy_id, body)
+
+
+@router.post("/strategies/{strategy_id}/pause", response_model=StrategyOut)
+async def pause_strategy(
+    strategy_id: UUID,
+    user: AuthUser = Depends(require_roles("GURU", "ADMIN")),
+    db: AsyncSession = Depends(get_db),
+) -> StrategyOut:
+    return await marketplace_service.pause_automation(db, user, strategy_id)
+
+
+@router.post("/strategies/{strategy_id}/resume", response_model=StrategyOut)
+async def resume_strategy(
+    strategy_id: UUID,
+    user: AuthUser = Depends(require_roles("GURU", "ADMIN")),
+    db: AsyncSession = Depends(get_db),
+) -> StrategyOut:
+    return await marketplace_service.resume_automation(db, user, strategy_id)
+
+
+@router.post("/strategies/{strategy_id}/ran", status_code=status.HTTP_204_NO_CONTENT)
+async def mark_strategy_ran(
+    strategy_id: UUID,
+    _: AuthUser | None = Depends(require_guru_admin_or_execution_service),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    await marketplace_service.touch_strategy_run(db, strategy_id)
 
 
 @router.put("/strategies/{strategy_id}/performance", response_model=StrategyOut)

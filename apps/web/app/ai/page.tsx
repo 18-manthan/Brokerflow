@@ -220,10 +220,6 @@ export default function AiPage() {
             <LineChart className="h-5 w-5 text-primary" aria-hidden />
             Market data
           </CardTitle>
-          <CardDescription>
-            Add API keys to <code className="rounded bg-muted px-1 py-0.5 text-xs">.env</code> (see
-            README). Providers auto-failover if one is down.
-          </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <ul className="space-y-1 text-sm text-muted-foreground">
@@ -464,7 +460,7 @@ export default function AiPage() {
             Anomaly check
           </CardTitle>
           <CardDescription>
-            Demo check with elevated order velocity and a notional spike — flags are stored for
+            Demo check with elevated order velocity and a notional spike flags are stored for
             review.
           </CardDescription>
         </CardHeader>

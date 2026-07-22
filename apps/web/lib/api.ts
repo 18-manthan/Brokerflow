@@ -71,6 +71,7 @@ export type StrategyPerformance = {
 export type Strategy = {
   id: string;
   guru_user_id: string;
+  guru_name?: string | null;
   title: string;
   slug: string;
   description: string;
@@ -86,6 +87,53 @@ export type Strategy = {
   review_count: number;
   subscriber_count: number;
   performance?: StrategyPerformance | null;
+  template_id?: string | null;
+  config?: Record<string, unknown>;
+  automation_enabled?: boolean;
+  automation_paused?: boolean;
+  schedule_minutes?: number;
+  last_run_at?: string | null;
+};
+
+export type StrategyTemplate = {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  params: Array<{
+    key: string;
+    label: string;
+    type: string;
+    default: unknown;
+    min?: number | null;
+    max?: number | null;
+  }>;
+};
+
+export type StrategyBacktestResult = {
+  template_id: string;
+  symbol: string;
+  starting_cash: number;
+  ending_equity: number;
+  total_return: number;
+  sharpe: number;
+  max_drawdown: number;
+  win_rate: number;
+  trade_count: number;
+  equity_curve: Array<{ bar: number; equity: number }>;
+  trades: Array<Record<string, unknown>>;
+};
+
+export type StrategyPnl = {
+  strategy_id: string;
+  strategy_title?: string | null;
+  trade_count: number;
+  filled_orders: number;
+  buy_notional: number;
+  sell_notional: number;
+  realized_pnl: number;
+  open_quantity: number;
+  win_rate: number;
 };
 
 export type Subscription = {
@@ -97,6 +145,7 @@ export type Subscription = {
   created_at: string;
   cancelled_at?: string | null;
   strategy_title?: string | null;
+  guru_name?: string | null;
 };
 
 export type Review = {
@@ -158,6 +207,18 @@ export type TradeSignal = {
   created_at: string;
   raw?: Record<string, unknown> | null;
   orders: ExecutionOrder[];
+};
+
+/** Public signal feed for strategy charts (no order fan-out details). */
+export type SignalSummary = {
+  id: string;
+  strategy_id: string;
+  symbol: string;
+  side: SignalSide;
+  quantity: number;
+  status: SignalStatus;
+  created_at: string;
+  raw?: Record<string, unknown> | null;
 };
 
 export type SignalCreateBody = {
@@ -403,6 +464,22 @@ export type MarketQuote = {
   fallback_errors?: string[];
 };
 
+export type MarketBar = {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume?: number | null;
+};
+
+export type MarketBars = {
+  symbol: string;
+  provider: string;
+  bars: MarketBar[];
+  fallback_errors?: string[];
+};
+
 export type AiRecommendation = {
   strategy_id: string;
   title: string;
@@ -499,9 +576,22 @@ export type StrategyCreateBody = {
   risk_level?: RiskLevel;
   tags?: string[];
   monthly_price?: number;
+  template_id?: string;
+  config?: Record<string, unknown>;
+  automation_enabled?: boolean;
+  schedule_minutes?: number;
 };
 
-export type StrategyUpdateBody = Partial<StrategyCreateBody>;
+export type StrategyConfigBody = {
+  template_id: string;
+  config: Record<string, unknown>;
+  automation_enabled: boolean;
+  schedule_minutes?: number;
+};
+
+export type StrategyUpdateBody = Partial<StrategyCreateBody> & {
+  automation_paused?: boolean;
+};
 
 async function request<T>(
   path: string,
@@ -619,6 +709,39 @@ export const api = {
   publishStrategy: (token: string, id: string) =>
     request<Strategy>(`/api/v1/marketplace/strategies/${id}/publish`, { method: "POST" }, token),
 
+  listStrategyTemplates: () =>
+    request<StrategyTemplate[]>("/api/v1/marketplace/templates"),
+
+  updateStrategyConfig: (token: string, id: string, body: StrategyConfigBody) =>
+    request<Strategy>(`/api/v1/marketplace/strategies/${id}/config`, {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }, token),
+
+  pauseStrategyAutomation: (token: string, id: string) =>
+    request<Strategy>(`/api/v1/marketplace/strategies/${id}/pause`, { method: "POST" }, token),
+
+  resumeStrategyAutomation: (token: string, id: string) =>
+    request<Strategy>(`/api/v1/marketplace/strategies/${id}/resume`, { method: "POST" }, token),
+
+  backtestStrategy: (
+    token: string,
+    body: {
+      template_id: string;
+      symbol: string;
+      config?: Record<string, unknown>;
+      days?: number;
+      starting_cash?: number;
+    }
+  ) =>
+    request<StrategyBacktestResult>("/api/v1/execution/strategies/backtest", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }, token),
+
+  listMyStrategyPnl: (token: string) =>
+    request<StrategyPnl[]>("/api/v1/execution/me/strategy-pnl", {}, token),
+
   listMyStrategies: (token: string) =>
     request<Strategy[]>("/api/v1/marketplace/me/strategies", {}, token),
 
@@ -664,6 +787,11 @@ export const api = {
 
   listSignals: (token: string) =>
     request<TradeSignal[]>("/api/v1/execution/signals", {}, token),
+
+  listStrategySignals: (strategyId: string, limit = 30) =>
+    request<SignalSummary[]>(
+      `/api/v1/execution/strategies/${strategyId}/signals?limit=${limit}`
+    ),
 
   getSignal: (token: string, id: string) =>
     request<TradeSignal>(`/api/v1/execution/signals/${id}`, {}, token),
@@ -841,6 +969,12 @@ export const api = {
     const sp = new URLSearchParams({ symbol });
     if (provider) sp.set("provider", provider);
     return request<MarketQuote>(`/api/v1/ai/market/quote?${sp}`, {}, token);
+  },
+
+  getMarketBars: (token: string, symbol: string, days = 90, provider?: string) => {
+    const sp = new URLSearchParams({ symbol, days: String(days) });
+    if (provider) sp.set("provider", provider);
+    return request<MarketBars>(`/api/v1/ai/market/bars?${sp}`, {}, token);
   },
 
   recommendStrategies: (
