@@ -27,6 +27,39 @@ class ActiveSubscription(dict):
         raw = self.get("broker_account_id")
         return UUID(str(raw)) if raw else None
 
+    @property
+    def strategy_title(self) -> str | None:
+        raw = self.get("strategy_title")
+        return str(raw) if raw else None
+
+    @property
+    def guru_name(self) -> str | None:
+        raw = self.get("guru_name")
+        return str(raw) if raw else None
+
+    @property
+    def execution_mode(self) -> str:
+        return str(self.get("execution_mode") or "paper")
+
+    @property
+    def signal_mode(self) -> str:
+        return str(self.get("signal_mode") or "auto")
+
+    @property
+    def max_notional_per_trade(self) -> float | None:
+        raw = self.get("max_notional_per_trade")
+        return float(raw) if raw is not None else None
+
+    @property
+    def max_daily_loss(self) -> float | None:
+        raw = self.get("max_daily_loss")
+        return float(raw) if raw is not None else None
+
+    @property
+    def max_open_positions(self) -> int | None:
+        raw = self.get("max_open_positions")
+        return int(raw) if raw is not None else None
+
 
 async def list_active_subscriptions(
     strategy_id: UUID,
@@ -105,6 +138,7 @@ async def pre_trade_risk_check(
     limit_price: float | None,
     broker_account_id: UUID | None,
     client_order_id: str,
+    max_notional_per_trade: float | None = None,
 ) -> dict[str, Any]:
     """Call Module 6 risk engine. Fail-closed if risk service is unreachable."""
     settings = get_settings()
@@ -117,6 +151,7 @@ async def pre_trade_risk_check(
         "limit_price": limit_price,
         "broker_account_id": str(broker_account_id) if broker_account_id else None,
         "client_order_id": client_order_id,
+        "max_notional_per_trade": max_notional_per_trade,
     }
     headers = {"X-Service-Key": settings.execution_service_key}
     try:

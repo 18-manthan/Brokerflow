@@ -42,6 +42,7 @@ class PreTradeCheckRequest(BaseModel):
     limit_price: float | None = None
     broker_account_id: UUID | None = None
     client_order_id: str | None = None
+    max_notional_per_trade: float | None = Field(default=None, ge=0)
 
 
 class PreTradeCheckResponse(BaseModel):

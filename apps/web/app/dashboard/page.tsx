@@ -2,9 +2,10 @@
 
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Building2, Layers, TrendingUp } from "lucide-react";
 import { MarketWatchlist } from "@/components/market/market-watchlist-lazy";
+import { PnlChart, PnlHeadline } from "@/components/charts/pnl-chart-lazy";
+import { ProfitJourneyBanner } from "@/components/marketplace/profit-journey-banner";
 import { AppShell } from "@/components/layout/app-shell";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -14,20 +15,20 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingScreen } from "@/components/ui/loading-screen";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
+import { useRequireAuth } from "@/hooks/use-require-auth";
+import { aggregatePnlByStrategy } from "@/lib/aggregate-pnl";
 import {
   api,
   type BrokerAccount,
   type BrokerInfo,
   type Position,
   type Strategy,
-  type User,
+  type StrategyPnl,
 } from "@/lib/api";
-import { LOGIN_PATH } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
 function DashboardContent() {
-  const router = useRouter();
-  const [user, setUser] = useState<User | null>(null);
+  const { user, token, loading, isGuru } = useRequireAuth();
   const [brokers, setBrokers] = useState<BrokerInfo[]>([]);
   const [accounts, setAccounts] = useState<BrokerAccount[]>([]);
   const [positionsByAccount, setPositionsByAccount] = useState<Record<string, Position[]>>({});
@@ -36,8 +37,7 @@ function DashboardContent() {
   const [activeSubs, setActiveSubs] = useState(0);
   const [watchSymbols, setWatchSymbols] = useState<string[]>(["SPY", "QQQ", "AAPL"]);
   const [subscribedStrategies, setSubscribedStrategies] = useState<Strategy[]>([]);
-
-  const token = typeof window !== "undefined" ? localStorage.getItem("hft_token") : null;
+  const [strategyPnl, setStrategyPnl] = useState<StrategyPnl[]>([]);
 
   const refreshBrokerData = useCallback(async (authToken: string) => {
     const [brokerList, accountList] = await Promise.all([
@@ -57,32 +57,26 @@ function DashboardContent() {
   }, []);
 
   useEffect(() => {
-    const authToken = localStorage.getItem("hft_token");
-    if (!authToken) {
-      router.replace(LOGIN_PATH);
-      return;
-    }
-    api
-      .me(authToken)
-      .then(async (me) => {
-        setUser(me);
-        await refreshBrokerData(authToken);
+    if (!token) return;
+    refreshBrokerData(token)
+      .then(async () => {
         try {
-          const [subs, strategies] = await Promise.all([
-            api.listMySubscriptions(authToken),
+          const [subs, strategies, pnlRows] = await Promise.all([
+            api.listMySubscriptions(token),
             api.listMarketplaceStrategies().catch(() => [] as Strategy[]),
+            api.listMyStrategyPnl(token).catch(() => [] as StrategyPnl[]),
           ]);
           setActiveSubs(subs.filter((s) => s.status === "active").length);
           setSubscribedStrategies(strategies);
+          setStrategyPnl(pnlRows);
         } catch {
           setActiveSubs(0);
         }
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : "Failed to load profile");
-        localStorage.removeItem("hft_token");
+        setError(err instanceof Error ? err.message : "Failed to load dashboard");
       });
-  }, [router, refreshBrokerData]);
+  }, [token, refreshBrokerData]);
 
   useEffect(() => {
     const fromPositions = Object.values(positionsByAccount)
@@ -146,7 +140,7 @@ function DashboardContent() {
     }
   }
 
-  if (!user) {
+  if (loading || !user) {
     return (
       <AppShell signedIn>
         {error ? <Alert variant="destructive">{error}</Alert> : <LoadingScreen label="Loading dashboard" />}
@@ -156,7 +150,13 @@ function DashboardContent() {
 
   const openPositions = Object.values(positionsByAccount).reduce((n, list) => n + list.length, 0);
   const paperReady = brokers.some((b) => b.broker_id === "paper" && b.oauth_ready);
-  const isGuru = user.roles.some((r) => r === "GURU" || r === "ADMIN");
+  const totalPnl = aggregatePnlByStrategy(strategyPnl).reduce(
+    (sum, row) => sum + row.realized_pnl,
+    0
+  );
+
+  const pnlTitleFor = (strategyId: string) =>
+    subscribedStrategies.find((s) => s.id === strategyId)?.title ?? "Strategy";
 
   const modules = [
     {
@@ -277,6 +277,32 @@ function DashboardContent() {
         <StatCard label="Active strategies" value={activeSubs} icon={TrendingUp} />
         <StatCard label="Open positions" value={openPositions} icon={Layers} />
       </div>
+
+      {(strategyPnl.length > 0 || activeSubs > 0) && (
+        <Card className="mb-8">
+          <CardHeader>
+            <CardTitle>P&L at a glance</CardTitle>
+            <CardDescription>
+              Profit from your subscribed strategies — updated from filled orders.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-6 lg:grid-cols-3">
+            <PnlHeadline total={totalPnl} />
+            <div className="lg:col-span-2">
+              {strategyPnl.length > 0 ? (
+                <PnlChart
+                  data={strategyPnl}
+                  titleFor={pnlTitleFor}
+                  variant="donut"
+                  height={200}
+                />
+              ) : (
+                <ProfitJourneyBanner variant="journey" title="Start your profit journey" />
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {token && (
         <MarketWatchlist

@@ -24,6 +24,16 @@ import {
 } from "@/lib/api";
 import { PerformanceMetrics } from "@/components/marketplace/performance-metrics";
 import { GuruByline } from "@/components/marketplace/guru-byline";
+import { ExecutionExplainer } from "@/components/marketplace/execution-explainer";
+import {
+  ProfitStepper,
+  StrategyMetricsGrid,
+} from "@/components/marketplace/strategy-detail-visuals";
+import { ProfitJourneyBanner } from "@/components/marketplace/profit-journey-banner";
+import { ReturnBadge, TrustIndicators } from "@/components/marketplace/strategy-visuals";
+import { EquityChart } from "@/components/charts/equity-chart-lazy";
+import { estimateReturn, synthesizeEquityCurve } from "@/lib/performance-visuals";
+import type { ExecutionMode, SignalMode } from "@/lib/api";
 import { LivePriceChart } from "@/components/charts/live-price-chart-lazy";
 
 export default function StrategyDetailPage() {
@@ -35,6 +45,8 @@ export default function StrategyDetailPage() {
   const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [accounts, setAccounts] = useState<BrokerAccount[]>([]);
   const [brokerAccountId, setBrokerAccountId] = useState("");
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>("paper");
+  const [signalMode, setSignalMode] = useState<SignalMode>("auto");
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -66,7 +78,15 @@ export default function StrategyDetailPage() {
         ]);
         setSubscriptions(subs);
         setAccounts(accts);
-        if (accts[0]) setBrokerAccountId(accts[0].id);
+        const paper = accts.find((a) => a.broker_id === "paper");
+        if (paper) setBrokerAccountId(paper.id);
+        else if (accts[0]) setBrokerAccountId(accts[0].id);
+        const active = subs.find((s) => s.strategy_id === id && s.status === "active");
+        if (active) {
+          setExecutionMode(active.execution_mode ?? "paper");
+          setSignalMode(active.signal_mode ?? "auto");
+          if (active.broker_account_id) setBrokerAccountId(active.broker_account_id);
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load strategy");
@@ -85,7 +105,15 @@ export default function StrategyDetailPage() {
     setBusy("subscribe");
     setError(null);
     try {
-      await api.subscribeToStrategy(token, id, brokerAccountId || undefined);
+      const pool = executionMode === "paper"
+        ? accounts.filter((a) => a.broker_id === "paper")
+        : accounts.filter((a) => a.broker_id !== "paper");
+      const accountId = brokerAccountId || pool[0]?.id;
+      await api.subscribeToStrategy(token, id, {
+        broker_account_id: accountId,
+        execution_mode: executionMode,
+        signal_mode: signalMode,
+      });
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Subscribe failed");
@@ -149,7 +177,51 @@ export default function StrategyDetailPage() {
             title={strategy.title}
             description={`${strategy.risk_level} risk · $${Number(strategy.monthly_price).toFixed(2)}/mo${strategy.avg_rating != null ? ` · ★ ${strategy.avg_rating} (${strategy.review_count})` : ""} · ${strategy.subscriber_count} subscribers`}
           />
-          <GuruByline name={strategy.guru_name} size="md" className="mb-6" />
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+            <GuruByline name={strategy.guru_name} size="md" />
+            <div className="flex flex-wrap items-center gap-2">
+              <ReturnBadge value={estimateReturn(strategy.performance)} />
+              <TrustIndicators
+                guruName={strategy.guru_name}
+                trustScore={strategy.performance?.trust_score}
+              />
+            </div>
+          </div>
+
+          <Card className="mb-6 overflow-hidden">
+            <CardHeader>
+              <CardTitle>Equity curve</CardTitle>
+              <CardDescription>
+                Backtested performance trajectory — illustrative curve from disclosed strategy metrics.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <EquityChart
+                data={synthesizeEquityCurve(strategy.id, strategy.performance)}
+                xKey="bar"
+                yKey="equity"
+                height={280}
+                formatY={(v) => `$${v.toFixed(0)}`}
+                emptyTitle="Performance curve pending"
+                emptyDescription="Backtest metrics will populate this chart once available."
+              />
+              <div className="mt-4">
+                <StrategyMetricsGrid performance={strategy.performance} />
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="mb-6">
+            <CardHeader>
+              <CardTitle>How it works</CardTitle>
+              <CardDescription>From discovery to profit in four steps.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ProfitStepper />
+            </CardContent>
+          </Card>
+
+          <ProfitJourneyBanner variant="signals" className="mb-6" />
 
           <Card className="mb-6">
             <CardHeader>
@@ -217,28 +289,72 @@ export default function StrategyDetailPage() {
 
               <div className="border-t border-border pt-4">
                 {mySub ? (
-                  <Button variant="secondary" onClick={cancelSub} disabled={busy === "cancel"}>
-                    {busy === "cancel" ? "Cancelling…" : "Cancel subscription"}
-                  </Button>
-                ) : (
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
-                    {accounts.length > 0 && (
-                      <Field label="Broker account" className="flex-1">
-                        <Select
-                          value={brokerAccountId}
-                          onChange={(e) => setBrokerAccountId(e.target.value)}
-                        >
-                          {accounts.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              {a.display_name || a.broker_id} ({a.external_account_id})
-                            </option>
-                          ))}
-                        </Select>
-                      </Field>
-                    )}
-                    <Button onClick={subscribe} disabled={busy === "subscribe"}>
-                      {busy === "subscribe" ? "Subscribing…" : "Subscribe"}
+                  <div className="space-y-4">
+                    <ExecutionExplainer
+                      value={mySub.execution_mode ?? "paper"}
+                      onChange={async (mode) => {
+                        if (!token) return;
+                        const pool = mode === "paper"
+                          ? accounts.filter((a) => a.broker_id === "paper")
+                          : accounts.filter((a) => a.broker_id !== "paper");
+                        await api.updateSubscription(token, mySub.id, {
+                          execution_mode: mode,
+                          broker_account_id: pool[0]?.id ?? null,
+                        });
+                        await load();
+                      }}
+                    />
+                    <span className="block text-sm text-muted-foreground capitalize">
+                      Signal: {(mySub.signal_mode ?? "auto").replace(/_/g, " ")}
+                    </span>
+                    <Button variant="secondary" onClick={cancelSub} disabled={busy === "cancel"}>
+                      {busy === "cancel" ? "Cancelling…" : "Cancel subscription"}
                     </Button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-4">
+                    <ExecutionExplainer
+                      value={executionMode}
+                      onChange={(mode) => {
+                        setExecutionMode(mode);
+                        const pool = mode === "paper"
+                          ? accounts.filter((a) => a.broker_id === "paper")
+                          : accounts.filter((a) => a.broker_id !== "paper");
+                        if (pool[0]) setBrokerAccountId(pool[0].id);
+                      }}
+                    />
+                    <Field label="Signal mode" className="min-w-[160px]">
+                      <Select
+                        value={signalMode}
+                        onChange={(e) => setSignalMode(e.target.value as SignalMode)}
+                      >
+                        <option value="auto">Auto-execute</option>
+                        <option value="approve">Approve each</option>
+                        <option value="notify_only">Notify only</option>
+                      </Select>
+                    </Field>
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
+                      {accounts.length > 0 && (
+                        <Field label="Broker account" className="flex-1">
+                          <Select
+                            value={brokerAccountId}
+                            onChange={(e) => setBrokerAccountId(e.target.value)}
+                          >
+                            {(executionMode === "paper"
+                              ? accounts.filter((a) => a.broker_id === "paper")
+                              : accounts.filter((a) => a.broker_id !== "paper")
+                            ).map((a) => (
+                              <option key={a.id} value={a.id}>
+                                {a.display_name || a.broker_id} ({a.external_account_id})
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
+                      )}
+                      <Button onClick={subscribe} disabled={busy === "subscribe"}>
+                        {busy === "subscribe" ? "Subscribing…" : "Subscribe"}
+                      </Button>
+                    </div>
                   </div>
                 )}
               </div>

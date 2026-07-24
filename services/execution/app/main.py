@@ -8,6 +8,7 @@ from app.config import get_settings
 from app.db import Base, engine
 from app.routes import execution
 from app import models as _models  # noqa: F401 — register ORM metadata
+from app.migrations import ensure_execution_columns
 from app.strategy_runner import strategy_runner_loop
 
 
@@ -15,6 +16,7 @@ from app.strategy_runner import strategy_runner_loop
 async def lifespan(_: FastAPI):
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    await ensure_execution_columns()
     runner_task = asyncio.create_task(strategy_runner_loop())
     yield
     runner_task.cancel()

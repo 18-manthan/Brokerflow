@@ -1,37 +1,3 @@
-Main steps 
-
-# 0. Enter project
-
-cd /home/cis/Documents/Lucifer/Multi-Broker-Trading
-
-# 1. Start infra (Postgres :5433, Redis, Redpanda)
-
-make infra
-
-# 2. Install Python packages + create .env if missing
-
-make install
-
-# 3. Install frontend deps (first time only)
-
-cd apps/web && npm install && cd ../..
-
-# 4. Start all backends + API gateway (background)
-
-make services
-
-# 5. Start Next.js UI (keep this terminal open)
-
-make web
-
-# 6. (Optional) Seed demo users + strategy
-
-make seed
-
-# 7. (Optional) Verify APIs
-
-make smoke
-
 # Brokerflow
 
 Automated multi-broker trading & strategy marketplace platform (Python / FastAPI).
@@ -223,18 +189,20 @@ UI: `/notifications`
 | `GET`    | `/api/v1/risk/reports`         | List past reports                                            |
 
 
+Execution calls `POST /risk/check` before each broker order. Rejected orders appear on `/orders` with a risk reason; alerts show on `/risk`.
 
+UI: `/risk` — rules, alerts, compliance log, report generation.
 
 ## Portfolio API (Module 5, via gateway)
 
 
-| MethodExecution calls `POST /risk/check` before each broker order. Rejected orders appear on `/orders` with a risk reason; alerts show on `/risk`.UI: `/risk` — rules, alerts, compliance log, report generation. | Path                            | Description                                       |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------- | ------------------------------------------------- |
-| `GET`                                                                                                                                                                                                              | `/api/v1/portfolio`             | Aggregated overview (totals + linked accounts)    |
-| `POST`                                                                                                                                                                                                             | `/api/v1/portfolio/sync`        | Pull broker balances/positions, persist snapshots |
-| `GET`                                                                                                                                                                                                              | `/api/v1/portfolio/holdings`    | Latest holdings across accounts                   |
-| `GET`                                                                                                                                                                                                              | `/api/v1/portfolio/performance` | Equity curve (`from`, `to`) + drawdown summary    |
-| `GET`                                                                                                                                                                                                              | `/api/v1/portfolio/report`      | Full report JSON; `?format=csv` for CSV export    |
+| Method | Path                            | Description                                       |
+| ------ | ------------------------------- | ------------------------------------------------- |
+| `GET`  | `/api/v1/portfolio`             | Aggregated overview (totals + linked accounts)    |
+| `POST` | `/api/v1/portfolio/sync`        | Pull broker balances/positions, persist snapshots |
+| `GET`  | `/api/v1/portfolio/holdings`    | Latest holdings across accounts                   |
+| `GET`  | `/api/v1/portfolio/performance` | Equity curve (`from`, `to`) + drawdown summary    |
+| `GET`  | `/api/v1/portfolio/report`      | Full report JSON; `?format=csv` for CSV export    |
 
 
 Flow: after fills, trader opens **Portfolio**, hits **Sync** — cash/holdings reflect paper (or live) broker state. Performance points append on each sync (polling MVP; websockets later).

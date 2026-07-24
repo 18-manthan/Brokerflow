@@ -375,6 +375,52 @@ def main() -> None:
     print(f"  admin   {DEMO['admin']['email']}  (ADMIN)")
     print(f"Strategies seeded: {len(seeded)} (automated, with performance metrics)")
     print()
+
+    # Link paper broker + subscribe trader to first two strategies for richer demo
+    code, link = _req(
+        "POST",
+        "/api/v1/brokers/link/start",
+        {"broker_id": "paper", "redirect_uri": "http://localhost:3002/brokers/callback"},
+        token=trader_token,
+    )
+    if code == 200 and link.get("authorization_url"):
+        from urllib.parse import parse_qs, urlparse
+
+        parsed = urlparse(link["authorization_url"])
+        qs = parse_qs(parsed.query)
+        code_val = (qs.get("code") or ["paper-demo-code"])[0]
+        state_val = link.get("state") or (qs.get("state") or [""])[0]
+        acct_code, account = _req(
+            "POST",
+            "/api/v1/brokers/link/callback",
+            {
+                "broker_id": "paper",
+                "code": code_val,
+                "state": state_val,
+                "redirect_uri": "http://localhost:3002/brokers/callback",
+            },
+            token=trader_token,
+        )
+        if acct_code in (200, 201):
+            paper_id = account.get("id")
+            for strat in seeded[:2]:
+                sid = strat.get("id")
+                if not sid:
+                    continue
+                sub_code, _ = _req(
+                    "POST",
+                    f"/api/v1/marketplace/strategies/{sid}/subscribe",
+                    {
+                        "broker_account_id": paper_id,
+                        "execution_mode": "paper",
+                        "signal_mode": "auto",
+                        "max_notional_per_trade": 5000,
+                    },
+                    token=trader_token,
+                )
+                if sub_code in (200, 201, 409):
+                    print(f"  ✓ trader subscribed → {strat.get('title')}")
+
     print("Open http://localhost:3002 and sign in.")
     _ = (trader_token, admin_token, guru_id)
 

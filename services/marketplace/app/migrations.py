@@ -7,6 +7,24 @@ from app.identity_client import fetch_user_names
 from app.models import Strategy
 
 
+async def ensure_subscription_columns() -> None:
+    statements = [
+        "ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS execution_mode VARCHAR(16) DEFAULT 'paper'",
+        "ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS signal_mode VARCHAR(16) DEFAULT 'auto'",
+        "ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS max_notional_per_trade DOUBLE PRECISION",
+        "ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS max_daily_loss DOUBLE PRECISION",
+        "ALTER TABLE subscriptions ADD COLUMN IF NOT EXISTS max_open_positions INTEGER",
+        # Normalize legacy rows stored with SQLAlchemy enum member names.
+        "UPDATE subscriptions SET execution_mode = lower(execution_mode) "
+        "WHERE execution_mode IN ('PAPER', 'LIVE')",
+        "UPDATE subscriptions SET signal_mode = lower(signal_mode) "
+        "WHERE signal_mode IN ('AUTO', 'APPROVE', 'NOTIFY_ONLY')",
+    ]
+    async with engine.begin() as conn:
+        for stmt in statements:
+            await conn.execute(text(stmt))
+
+
 async def ensure_strategy_columns() -> None:
     statements = [
         "ALTER TABLE strategies ADD COLUMN IF NOT EXISTS template_id VARCHAR(64)",

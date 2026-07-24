@@ -12,7 +12,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
-import { EquityChart } from "@/components/charts/equity-chart";
+import { EquityChart } from "@/components/charts/equity-chart-lazy";
 import { Alert } from "@/components/ui/alert";
 import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

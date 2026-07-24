@@ -16,6 +16,8 @@ from app.models import (
     AuditEvent,
     Order,
     OrderStatus,
+    PendingSignalApproval,
+    PendingSignalStatus,
     ReconciliationRun,
     ReconciliationStatus,
     SignalStatus,
@@ -24,6 +26,7 @@ from app.models import (
 from app.schemas import (
     AuditEventOut,
     OrderOut,
+    PendingSignalOut,
     ReconcileRequest,
     ReconciliationRunOut,
     SignalCreate,
@@ -101,6 +104,316 @@ async def _get_signal(db: AsyncSession, signal_id: UUID) -> TradeSignal | None:
 
 def _map_broker_status(raw: str) -> OrderStatus:
     return _BROKER_STATUS_MAP.get(raw.lower(), OrderStatus.SUBMITTED)
+
+
+async def _notify_subscribers_of_signal(
+    subs: list[clients.ActiveSubscription],
+    signal: TradeSignal,
+    *,
+    guru_user_id: UUID,
+) -> None:
+    """In-app alert for every active subscriber (with or without a linked broker)."""
+    if not subs:
+        return
+
+    strategy_title = next(
+        (s.strategy_title for s in subs if s.strategy_title),
+        "Strategy",
+    )
+    guru_name = next((s.guru_name for s in subs if s.guru_name), None)
+    title = f"Guru emitted a signal on {strategy_title}"
+    trade_line = f"{signal.side.value.upper()} {signal.quantity} {signal.symbol}"
+    body = f"{guru_name} — {trade_line}" if guru_name else trade_line
+    payload = {
+        "notification_type": "signal_emitted",
+        "href": f"/signals/pending?signal_id={signal.id}",
+        "signal_id": str(signal.id),
+        "strategy_id": str(signal.strategy_id),
+        "strategy_title": strategy_title,
+        "symbol": signal.symbol,
+        "side": signal.side.value,
+        "quantity": signal.quantity,
+        "guru_name": guru_name,
+    }
+
+    notified: set[UUID] = set()
+    for sub in subs:
+        uid = sub.subscriber_user_id
+        if uid == guru_user_id or uid in notified:
+            continue
+        notified.add(uid)
+        sub_payload = dict(payload)
+        if sub.signal_mode == "approve":
+            sub_payload["href"] = "/signals/pending"
+            sub_payload["requires_approval"] = True
+        elif sub.signal_mode == "notify_only":
+            sub_payload["href"] = f"/marketplace/{signal.strategy_id}"
+        await clients.dispatch_notification(
+            user_id=uid,
+            category="trade",
+            title=title,
+            body=body,
+            payload=sub_payload,
+        )
+
+
+def _signal_reference_price(signal: TradeSignal) -> float | None:
+    if signal.limit_price is not None:
+        return float(signal.limit_price)
+    raw = signal.raw or {}
+    for key in ("reference_price", "signal_price", "price"):
+        val = raw.get(key)
+        if val is not None:
+            try:
+                return float(val)
+            except (TypeError, ValueError):
+                pass
+    return None
+
+
+async def _count_open_positions(db: AsyncSession, subscription_id: UUID) -> int:
+    result = await db.execute(
+        select(Order).where(
+            Order.subscription_id == subscription_id,
+            Order.status == OrderStatus.FILLED,
+        )
+    )
+    net_by_symbol: dict[str, float] = {}
+    for order in result.scalars().all():
+        qty = float(order.filled_quantity or order.quantity)
+        delta = qty if order.side.value == "buy" else -qty
+        net_by_symbol[order.symbol.upper()] = net_by_symbol.get(order.symbol.upper(), 0.0) + delta
+    return sum(1 for net in net_by_symbol.values() if net > 0.0001)
+
+
+async def _daily_realized_loss(db: AsyncSession, subscription_id: UUID) -> float:
+    start = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+    result = await db.execute(
+        select(Order).where(
+            Order.subscription_id == subscription_id,
+            Order.status == OrderStatus.FILLED,
+            Order.created_at >= start,
+        )
+    )
+    buy_value = 0.0
+    sell_value = 0.0
+    for order in result.scalars().all():
+        qty = float(order.filled_quantity or order.quantity)
+        price = float(order.average_fill_price or 0.0)
+        if order.side.value == "buy":
+            buy_value += qty * price
+        else:
+            sell_value += qty * price
+    pnl = sell_value - buy_value
+    return abs(pnl) if pnl < 0 else 0.0
+
+
+async def _check_subscription_caps(
+    db: AsyncSession,
+    sub: clients.ActiveSubscription,
+    signal: TradeSignal,
+) -> tuple[bool, str | None]:
+    ref_price = _signal_reference_price(signal) or 100.0
+    notional = signal.quantity * ref_price
+
+    if sub.max_notional_per_trade is not None and notional > sub.max_notional_per_trade:
+        return False, (
+            f"Trade notional ${notional:.2f} exceeds subscription cap "
+            f"${sub.max_notional_per_trade:.2f}"
+        )
+
+    if sub.max_daily_loss is not None:
+        daily_loss = await _daily_realized_loss(db, sub.id)
+        if daily_loss >= sub.max_daily_loss:
+            return False, f"Daily loss cap ${sub.max_daily_loss:.2f} reached (${daily_loss:.2f})"
+
+    if sub.max_open_positions is not None:
+        open_positions = await _count_open_positions(db, sub.id)
+        net_result = await db.execute(
+            select(Order).where(
+                Order.subscription_id == sub.id,
+                Order.symbol == signal.symbol.upper(),
+                Order.status == OrderStatus.FILLED,
+            )
+        )
+        net = 0.0
+        for o in net_result.scalars().all():
+            qty = float(o.filled_quantity or o.quantity)
+            net += qty if o.side.value == "buy" else -qty
+        in_position = net > 0.0001
+        if not in_position and open_positions >= sub.max_open_positions:
+            return False, f"Max open positions ({sub.max_open_positions}) reached"
+
+    return True, None
+
+
+async def _execute_order_for_subscription(
+    db: AsyncSession,
+    *,
+    signal: TradeSignal,
+    sub: clients.ActiveSubscription,
+    actor_user_id: UUID | None,
+    client_order_id: str,
+) -> Order | None:
+    if sub.broker_account_id is None:
+        return None
+
+    existing_order = await db.execute(select(Order).where(Order.client_order_id == client_order_id))
+    if existing_order.scalar_one_or_none() is not None:
+        return None
+
+    signal_price = _signal_reference_price(signal)
+    order = Order(
+        signal_id=signal.id,
+        subscription_id=sub.id,
+        subscriber_user_id=sub.subscriber_user_id,
+        broker_account_id=sub.broker_account_id,
+        strategy_id=signal.strategy_id,
+        client_order_id=client_order_id,
+        symbol=signal.symbol,
+        side=signal.side,
+        type=signal.order_type,
+        quantity=signal.quantity,
+        status=OrderStatus.PENDING,
+        signal_price=signal_price,
+    )
+    db.add(order)
+    signal.orders.append(order)
+    await db.flush()
+    await _audit(
+        db,
+        entity_type="order",
+        entity_id=order.id,
+        action="created",
+        actor_user_id=actor_user_id,
+        detail={"client_order_id": client_order_id, "subscription_id": str(sub.id)},
+    )
+
+    caps_ok, cap_reason = await _check_subscription_caps(db, sub, signal)
+    if not caps_ok:
+        order.status = OrderStatus.REJECTED
+        order.error_message = cap_reason
+        await _audit(
+            db,
+            entity_type="order",
+            entity_id=order.id,
+            action="subscription_cap_rejected",
+            actor_user_id=actor_user_id,
+            detail={"reason": cap_reason},
+        )
+        await clients.dispatch_notification(
+            user_id=sub.subscriber_user_id,
+            category="risk",
+            title="Order blocked by subscription risk cap",
+            body=f"{signal.side.value.upper()} {signal.quantity} {signal.symbol}: {cap_reason}",
+            payload={
+                "notification_type": "risk_blocked",
+                "href": "/subscriptions",
+                "order_id": str(order.id),
+                "symbol": signal.symbol,
+                "reasons": [cap_reason],
+            },
+        )
+        return order
+
+    try:
+        risk = await clients.pre_trade_risk_check(
+            user_id=sub.subscriber_user_id,
+            symbol=signal.symbol,
+            side=signal.side.value,
+            quantity=signal.quantity,
+            limit_price=signal.limit_price,
+            broker_account_id=sub.broker_account_id,
+            client_order_id=client_order_id,
+            max_notional_per_trade=sub.max_notional_per_trade,
+        )
+        if not risk.get("approved", False):
+            reasons = risk.get("reasons") or ["Risk check rejected"]
+            order.status = OrderStatus.REJECTED
+            order.error_message = "; ".join(str(r) for r in reasons)
+            await _audit(
+                db,
+                entity_type="order",
+                entity_id=order.id,
+                action="risk_rejected",
+                actor_user_id=actor_user_id,
+                detail={"reasons": reasons, "checks": risk.get("checks")},
+            )
+            await clients.dispatch_notification(
+                user_id=sub.subscriber_user_id,
+                category="risk",
+                title="Order blocked by risk rules",
+                body=(
+                    f"{signal.side.value.upper()} {signal.quantity} {signal.symbol} "
+                    f"was rejected: {order.error_message}"
+                ),
+                payload={
+                    "notification_type": "risk_blocked",
+                    "href": "/orders",
+                    "order_id": str(order.id),
+                    "symbol": signal.symbol,
+                    "reasons": reasons,
+                },
+            )
+            return order
+
+        broker_result = await clients.submit_broker_order(
+            sub.broker_account_id,
+            symbol=signal.symbol,
+            side=signal.side.value,
+            order_type=signal.order_type.value,
+            quantity=signal.quantity,
+            client_order_id=client_order_id,
+            limit_price=signal.limit_price,
+        )
+        await _apply_broker_result(db, order, broker_result)
+        status_label = order.status.value
+        notif_type = "order_filled" if status_label == "filled" else "order_failed"
+        href = "/orders"
+        await clients.dispatch_notification(
+            user_id=sub.subscriber_user_id,
+            category="trade",
+            title=f"Order {status_label}",
+            body=(
+                f"{signal.side.value.upper()} {signal.quantity} {signal.symbol} "
+                f"— status {status_label}"
+                + (f" @ {order.average_fill_price}" if order.average_fill_price is not None else "")
+            ),
+            payload={
+                "notification_type": notif_type,
+                "href": href,
+                "order_id": str(order.id),
+                "symbol": signal.symbol,
+                "status": status_label,
+                "signal_price": signal_price,
+                "fill_price": order.average_fill_price,
+            },
+        )
+    except HTTPException as exc:
+        order.status = OrderStatus.REJECTED
+        order.error_message = str(exc.detail)
+        await _audit(
+            db,
+            entity_type="order",
+            entity_id=order.id,
+            action="rejected",
+            actor_user_id=actor_user_id,
+            detail={"error": order.error_message},
+        )
+        await clients.dispatch_notification(
+            user_id=sub.subscriber_user_id,
+            category="trade",
+            title="Order failed",
+            body=f"{signal.side.value.upper()} {signal.quantity} {signal.symbol}: {order.error_message}",
+            payload={
+                "notification_type": "order_failed",
+                "href": "/orders",
+                "order_id": str(order.id),
+                "symbol": signal.symbol,
+            },
+        )
+
+    return order
 
 
 async def _maybe_complete_signal(db: AsyncSession, signal: TradeSignal) -> None:
@@ -213,11 +526,17 @@ async def ingest_signal(
         await db.commit()
         raise
 
-    routeable = [s for s in subs if s.broker_account_id is not None]
+    await _notify_subscribers_of_signal(subs, signal, guru_user_id=user.id)
+
+    actionable = [
+        s
+        for s in subs
+        if s.broker_account_id is not None and s.signal_mode != "notify_only"
+    ]
     signal = await _get_signal(db, signal.id)
     assert signal is not None
 
-    if not routeable:
+    if not actionable:
         signal.status = SignalStatus.COMPLETED
         await _audit(
             db,
@@ -225,133 +544,70 @@ async def ingest_signal(
             entity_id=signal.id,
             action="completed",
             actor_user_id=user.id,
-            detail={"reason": "no_active_subscriptions_with_broker", "subscription_count": len(subs)},
+            detail={
+                "reason": "no_actionable_subscriptions",
+                "subscription_count": len(subs),
+            },
         )
         await db.commit()
         loaded = await _get_signal(db, signal.id)
         assert loaded is not None
         return _signal_out(loaded)
 
-    for sub in routeable:
-        assert sub.broker_account_id is not None
-        client_order_id = f"{body.client_signal_id}:{sub.id}"
-        existing_order = await db.execute(
-            select(Order).where(Order.client_order_id == client_order_id)
-        )
-        if existing_order.scalar_one_or_none() is not None:
-            continue
-
-        order = Order(
-            signal_id=signal.id,
-            subscription_id=sub.id,
-            subscriber_user_id=sub.subscriber_user_id,
-            broker_account_id=sub.broker_account_id,
-            strategy_id=signal.strategy_id,
-            client_order_id=client_order_id,
-            symbol=signal.symbol,
-            side=signal.side,
-            type=signal.order_type,
-            quantity=signal.quantity,
-            status=OrderStatus.PENDING,
-        )
-        db.add(order)
-        signal.orders.append(order)
-        await db.flush()
-        await _audit(
-            db,
-            entity_type="order",
-            entity_id=order.id,
-            action="created",
-            actor_user_id=user.id,
-            detail={"client_order_id": client_order_id, "subscription_id": str(sub.id)},
-        )
-
-        try:
-            risk = await clients.pre_trade_risk_check(
-                user_id=sub.subscriber_user_id,
-                symbol=signal.symbol,
-                side=signal.side.value,
-                quantity=signal.quantity,
-                limit_price=signal.limit_price,
-                broker_account_id=sub.broker_account_id,
-                client_order_id=client_order_id,
+    for sub in actionable:
+        if sub.signal_mode == "approve":
+            existing_pending = await db.execute(
+                select(PendingSignalApproval).where(
+                    PendingSignalApproval.signal_id == signal.id,
+                    PendingSignalApproval.subscription_id == sub.id,
+                    PendingSignalApproval.status == PendingSignalStatus.PENDING,
+                )
             )
-            if not risk.get("approved", False):
-                reasons = risk.get("reasons") or ["Risk check rejected"]
-                order.status = OrderStatus.REJECTED
-                order.error_message = "; ".join(str(r) for r in reasons)
-                await _audit(
-                    db,
-                    entity_type="order",
-                    entity_id=order.id,
-                    action="risk_rejected",
-                    actor_user_id=user.id,
-                    detail={"reasons": reasons, "checks": risk.get("checks")},
-                )
-                await clients.dispatch_notification(
-                    user_id=sub.subscriber_user_id,
-                    category="risk",
-                    title="Order blocked by risk rules",
-                    body=(
-                        f"{signal.side.value.upper()} {signal.quantity} {signal.symbol} "
-                        f"was rejected: {order.error_message}"
-                    ),
-                    payload={
-                        "order_id": str(order.id),
-                        "symbol": signal.symbol,
-                        "reasons": reasons,
-                    },
-                )
+            if existing_pending.scalar_one_or_none() is not None:
                 continue
-
-            broker_result = await clients.submit_broker_order(
-                sub.broker_account_id,
+            pending = PendingSignalApproval(
+                signal_id=signal.id,
+                subscription_id=sub.id,
+                subscriber_user_id=sub.subscriber_user_id,
+                strategy_id=signal.strategy_id,
+                broker_account_id=sub.broker_account_id,
                 symbol=signal.symbol,
-                side=signal.side.value,
-                order_type=signal.order_type.value,
+                side=signal.side,
                 quantity=signal.quantity,
-                client_order_id=client_order_id,
+                order_type=signal.order_type,
                 limit_price=signal.limit_price,
+                signal_price=_signal_reference_price(signal),
+                status=PendingSignalStatus.PENDING,
             )
-            await _apply_broker_result(db, order, broker_result)
-            status_label = order.status.value
+            db.add(pending)
+            await db.flush()
             await clients.dispatch_notification(
                 user_id=sub.subscriber_user_id,
                 category="trade",
-                title=f"Order {status_label}",
+                title="Signal awaiting your approval",
                 body=(
                     f"{signal.side.value.upper()} {signal.quantity} {signal.symbol} "
-                    f"— status {status_label}"
-                    + (
-                        f" @ {order.average_fill_price}"
-                        if order.average_fill_price is not None
-                        else ""
-                    )
+                    f"on {sub.strategy_title or 'strategy'} — approve or skip"
                 ),
                 payload={
-                    "order_id": str(order.id),
+                    "notification_type": "signal_pending_approval",
+                    "href": "/signals/pending",
+                    "pending_id": str(pending.id),
+                    "signal_id": str(signal.id),
+                    "strategy_id": str(signal.strategy_id),
                     "symbol": signal.symbol,
-                    "status": status_label,
                 },
             )
-        except HTTPException as exc:
-            order.status = OrderStatus.REJECTED
-            order.error_message = str(exc.detail)
-            await _audit(
-                db,
-                entity_type="order",
-                entity_id=order.id,
-                action="rejected",
-                actor_user_id=user.id,
-                detail={"error": order.error_message},
-            )
-            await clients.dispatch_notification(
-                user_id=sub.subscriber_user_id,
-                category="trade",
-                title="Order failed",
-                body=f"{signal.side.value.upper()} {signal.quantity} {signal.symbol}: {order.error_message}",
-                payload={"order_id": str(order.id), "symbol": signal.symbol},
-            )
+            continue
+
+        client_order_id = f"{body.client_signal_id}:{sub.id}"
+        await _execute_order_for_subscription(
+            db,
+            signal=signal,
+            sub=sub,
+            actor_user_id=user.id,
+            client_order_id=client_order_id,
+        )
 
     signal.status = SignalStatus.ROUTED
     await _audit(
@@ -360,7 +616,7 @@ async def ingest_signal(
         entity_id=signal.id,
         action="routed",
         actor_user_id=user.id,
-        detail={"orders_created": len(routeable)},
+        detail={"subscriptions_processed": len(actionable)},
     )
     await db.flush()
     loaded = await _get_signal(db, signal.id)
@@ -370,6 +626,79 @@ async def ingest_signal(
     loaded = await _get_signal(db, signal.id)
     assert loaded is not None
     return _signal_out(loaded)
+
+
+async def list_pending_signals(db: AsyncSession, user: AuthUser) -> list[PendingSignalOut]:
+    result = await db.execute(
+        select(PendingSignalApproval)
+        .where(
+            PendingSignalApproval.subscriber_user_id == user.id,
+            PendingSignalApproval.status == PendingSignalStatus.PENDING,
+        )
+        .order_by(PendingSignalApproval.created_at.desc())
+    )
+    return [PendingSignalOut.model_validate(p) for p in result.scalars().all()]
+
+
+async def _get_pending_for_user(
+    db: AsyncSession, user: AuthUser, pending_id: UUID
+) -> PendingSignalApproval:
+    result = await db.execute(
+        select(PendingSignalApproval).where(PendingSignalApproval.id == pending_id)
+    )
+    pending = result.scalar_one_or_none()
+    if pending is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Pending signal not found")
+    if pending.subscriber_user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your pending signal")
+    if pending.status != PendingSignalStatus.PENDING:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Already resolved")
+    return pending
+
+
+async def approve_pending_signal(db: AsyncSession, user: AuthUser, pending_id: UUID) -> OrderOut:
+    pending = await _get_pending_for_user(db, user, pending_id)
+    signal = await _get_signal(db, pending.signal_id)
+    if signal is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Signal not found")
+
+    sub = clients.ActiveSubscription(
+        {
+            "id": str(pending.subscription_id),
+            "subscriber_user_id": str(pending.subscriber_user_id),
+            "broker_account_id": str(pending.broker_account_id) if pending.broker_account_id else None,
+            "strategy_title": None,
+            "guru_name": None,
+            "signal_mode": "auto",
+            "max_notional_per_trade": None,
+            "max_daily_loss": None,
+            "max_open_positions": None,
+        }
+    )
+    client_order_id = f"approve:{pending.id}"
+    order = await _execute_order_for_subscription(
+        db,
+        signal=signal,
+        sub=sub,
+        actor_user_id=user.id,
+        client_order_id=client_order_id,
+    )
+    pending.status = PendingSignalStatus.APPROVED
+    pending.resolved_at = datetime.now(UTC)
+    await db.commit()
+    if order is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Could not create order")
+    await db.refresh(order)
+    return _order_out(order)
+
+
+async def skip_pending_signal(db: AsyncSession, user: AuthUser, pending_id: UUID) -> PendingSignalOut:
+    pending = await _get_pending_for_user(db, user, pending_id)
+    pending.status = PendingSignalStatus.SKIPPED
+    pending.resolved_at = datetime.now(UTC)
+    await db.commit()
+    await db.refresh(pending)
+    return PendingSignalOut.model_validate(pending)
 
 
 async def ingest_signal_automated(

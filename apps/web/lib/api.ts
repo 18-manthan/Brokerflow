@@ -134,18 +134,40 @@ export type StrategyPnl = {
   realized_pnl: number;
   open_quantity: number;
   win_rate: number;
+  pnl_this_month?: number;
 };
+
+export type ExecutionMode = "paper" | "live";
+export type SignalMode = "auto" | "approve" | "notify_only";
 
 export type Subscription = {
   id: string;
   strategy_id: string;
   subscriber_user_id: string;
   broker_account_id?: string | null;
+  execution_mode: ExecutionMode;
+  signal_mode: SignalMode;
+  max_notional_per_trade?: number | null;
+  max_daily_loss?: number | null;
+  max_open_positions?: number | null;
   status: "active" | "cancelled";
   created_at: string;
   cancelled_at?: string | null;
   strategy_title?: string | null;
   guru_name?: string | null;
+};
+
+export type SubscriptionUpdateBody = {
+  broker_account_id?: string | null;
+  execution_mode?: ExecutionMode;
+  signal_mode?: SignalMode;
+  max_notional_per_trade?: number | null;
+  max_daily_loss?: number | null;
+  max_open_positions?: number | null;
+};
+
+export type SubscribeBody = SubscriptionUpdateBody & {
+  broker_account_id?: string;
 };
 
 export type Review = {
@@ -189,6 +211,7 @@ export type ExecutionOrder = {
   average_fill_price?: number | null;
   filled_quantity: number;
   error_message?: string | null;
+  signal_price?: number | null;
   created_at: string;
   updated_at: string;
 };
@@ -230,6 +253,31 @@ export type SignalCreateBody = {
   limit_price?: number;
   client_signal_id: string;
 };
+
+export type PendingSignal = {
+  id: string;
+  signal_id: string;
+  subscription_id: string;
+  subscriber_user_id: string;
+  strategy_id: string;
+  broker_account_id?: string | null;
+  symbol: string;
+  side: SignalSide;
+  quantity: number;
+  order_type: SignalOrderType;
+  limit_price?: number | null;
+  signal_price?: number | null;
+  status: string;
+  created_at: string;
+  strategy_title?: string | null;
+};
+
+export type NotificationType =
+  | "signal_emitted"
+  | "signal_pending_approval"
+  | "order_filled"
+  | "order_failed"
+  | "risk_blocked";
 
 export type PortfolioAccountSummary = {
   id: string;
@@ -745,13 +793,24 @@ export const api = {
   listMyStrategies: (token: string) =>
     request<Strategy[]>("/api/v1/marketplace/me/strategies", {}, token),
 
-  subscribeToStrategy: (token: string, id: string, broker_account_id?: string) =>
+  subscribeToStrategy: (
+    token: string,
+    id: string,
+    body?: SubscribeBody
+  ) =>
     request<Subscription>(
       `/api/v1/marketplace/strategies/${id}/subscribe`,
       {
         method: "POST",
-        body: JSON.stringify(broker_account_id ? { broker_account_id } : {}),
+        body: JSON.stringify(body ?? {}),
       },
+      token
+    ),
+
+  updateSubscription: (token: string, subscriptionId: string, body: SubscriptionUpdateBody) =>
+    request<Subscription>(
+      `/api/v1/marketplace/subscriptions/${subscriptionId}`,
+      { method: "PATCH", body: JSON.stringify(body) },
       token
     ),
 
@@ -798,6 +857,23 @@ export const api = {
 
   listMyOrders: (token: string) =>
     request<ExecutionOrder[]>("/api/v1/execution/orders", {}, token),
+
+  listPendingSignals: (token: string) =>
+    request<PendingSignal[]>("/api/v1/execution/signals/pending", {}, token),
+
+  approvePendingSignal: (token: string, pendingId: string) =>
+    request<ExecutionOrder>(
+      `/api/v1/execution/signals/pending/${pendingId}/approve`,
+      { method: "POST" },
+      token
+    ),
+
+  skipPendingSignal: (token: string, pendingId: string) =>
+    request<PendingSignal>(
+      `/api/v1/execution/signals/pending/${pendingId}/skip`,
+      { method: "POST" },
+      token
+    ),
 
   getOrder: (token: string, id: string) =>
     request<ExecutionOrder>(`/api/v1/execution/orders/${id}`, {}, token),

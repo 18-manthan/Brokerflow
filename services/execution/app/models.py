@@ -41,6 +41,13 @@ class ReconciliationStatus(str, enum.Enum):
     FAILED = "failed"
 
 
+class PendingSignalStatus(str, enum.Enum):
+    PENDING = "pending"
+    APPROVED = "approved"
+    SKIPPED = "skipped"
+    EXPIRED = "expired"
+
+
 class TradeSignal(Base):
     __tablename__ = "trade_signals"
 
@@ -97,12 +104,43 @@ class Order(Base):
     average_fill_price: Mapped[float | None] = mapped_column(Float)
     filled_quantity: Mapped[float] = mapped_column(Float, default=0.0, nullable=False)
     error_message: Mapped[str | None] = mapped_column(Text)
+    signal_price: Mapped[float | None] = mapped_column(Float)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
 
     signal: Mapped[TradeSignal] = relationship(back_populates="orders")
+
+
+class PendingSignalApproval(Base):
+    __tablename__ = "pending_signal_approvals"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    signal_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("trade_signals.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    subscription_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True, nullable=False)
+    subscriber_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True, nullable=False)
+    strategy_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True, nullable=False)
+    broker_account_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    symbol: Mapped[str] = mapped_column(String(32), nullable=False)
+    side: Mapped[SignalSide] = mapped_column(
+        Enum(SignalSide, name="signal_side", create_constraint=False), nullable=False
+    )
+    quantity: Mapped[float] = mapped_column(Float, nullable=False)
+    order_type: Mapped[SignalOrderType] = mapped_column(
+        Enum(SignalOrderType, name="signal_order_type", create_constraint=False), nullable=False
+    )
+    limit_price: Mapped[float | None] = mapped_column(Float)
+    signal_price: Mapped[float | None] = mapped_column(Float)
+    status: Mapped[PendingSignalStatus] = mapped_column(
+        Enum(PendingSignalStatus, name="pending_signal_status"),
+        default=PendingSignalStatus.PENDING,
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AuditEvent(Base):

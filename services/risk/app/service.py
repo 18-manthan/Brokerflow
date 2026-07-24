@@ -126,6 +126,19 @@ async def pre_trade_check(db: AsyncSession, body: PreTradeCheckRequest) -> PreTr
     checks: list[dict] = []
     breached_rule_ids: list[UUID] = []
 
+    if body.max_notional_per_trade is not None and notional > body.max_notional_per_trade:
+        checks.append(
+            {
+                "rule_type": "subscription_max_notional",
+                "limit": body.max_notional_per_trade,
+                "actual": notional,
+                "passed": False,
+            }
+        )
+        reasons.append(
+            f"Notional {notional:.2f} exceeds subscription cap {body.max_notional_per_trade:.2f}"
+        )
+
     for rule in rules:
         if rule.rule_type == RuleType.MAX_ORDER_QTY:
             ok = body.quantity <= rule.value

@@ -608,14 +608,14 @@ export default function GuruStrategiesPage() {
                     {lastSignal.client_signal_id}
                   </p>
                   {lastSignal.orders.map((o) => (
-                    <p key={o.id} className="mt-1 text-sm text-muted-foreground">
+                    <div key={o.id} className="mt-1 text-sm text-muted-foreground">
                       <Badge variant={statusBadgeVariant(o.status)} className="mr-2">
                         {o.status}
                       </Badge>
                       qty {o.filled_quantity}/{o.quantity}
                       {o.average_fill_price != null ? ` @ ${o.average_fill_price}` : ""}
                       {o.error_message ? ` · ${o.error_message}` : ""}
-                    </p>
+                    </div>
                   ))}
                 </div>
               )}

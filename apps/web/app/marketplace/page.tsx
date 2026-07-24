@@ -2,10 +2,9 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Search, Store } from "lucide-react";
+import { GitCompare, Search, Store } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { Alert } from "@/components/ui/alert";
-import { Badge, statusBadgeVariant } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -16,8 +15,9 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Select } from "@/components/ui/select";
 import { api, type RiskLevel, type Strategy } from "@/lib/api";
 import { useAuth } from "@/contexts/auth-context";
-import { PerformanceMetrics } from "@/components/marketplace/performance-metrics";
-import { GuruByline } from "@/components/marketplace/guru-byline";
+import { ProfitJourneyBanner } from "@/components/marketplace/profit-journey-banner";
+import { StrategyCard } from "@/components/marketplace/strategy-card";
+import { TrustIndicators } from "@/components/marketplace/strategy-visuals";
 
 export default function MarketplacePage() {
   const { user, token, isGuru } = useAuth();
@@ -28,6 +28,33 @@ export default function MarketplacePage() {
   const [tag, setTag] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [compareIds, setCompareIds] = useState<string[]>([]);
+
+  useEffect(() => {
+    const stored = sessionStorage.getItem("compare_strategy_ids");
+    if (stored) {
+      try {
+        const ids = JSON.parse(stored) as string[];
+        if (Array.isArray(ids)) setCompareIds(ids);
+      } catch {
+        /* ignore */
+      }
+    }
+  }, []);
+
+  function toggleCompare(id: string, e: React.MouseEvent) {
+    e.preventDefault();
+    e.stopPropagation();
+    setCompareIds((prev) => {
+      const next = prev.includes(id)
+        ? prev.filter((x) => x !== id)
+        : prev.length >= 4
+          ? prev
+          : [...prev, id];
+      sessionStorage.setItem("compare_strategy_ids", JSON.stringify(next));
+      return next;
+    });
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -61,7 +88,16 @@ export default function MarketplacePage() {
       <PageHeader
         title="Strategy Marketplace"
         description="Browse published Trade Guru strategies. Filter by risk, tag, or search."
+        actions={
+          <Link href="/marketplace/compare" className="inline-flex items-center gap-2 rounded-md border border-border bg-background px-3 py-2 text-sm font-medium hover:bg-muted">
+            <GitCompare className="h-4 w-4" aria-hidden />
+            Compare
+          </Link>
+        }
       />
+
+      <ProfitJourneyBanner variant="journey" className="mb-6" />
+      <TrustIndicators className="mb-6" />
 
       <Card className="mb-8">
         <CardHeader>
@@ -125,40 +161,12 @@ export default function MarketplacePage() {
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {strategies.map((s) => (
-            <Link key={s.id} href={`/marketplace/${s.id}`} className="group block">
-              <Card className="h-full transition-shadow hover:shadow-elevated">
-                <CardHeader className="pb-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <CardTitle className="line-clamp-1 group-hover:text-primary">{s.title}</CardTitle>
-                      <GuruByline name={s.guru_name} className="mt-1" />
-                    </div>
-                    <Badge variant={statusBadgeVariant(s.status)}>{s.status}</Badge>
-                  </div>
-                  <CardDescription>
-                    {s.risk_level} · ${Number(s.monthly_price).toFixed(2)}/mo
-                    {s.avg_rating != null && ` · ★ ${s.avg_rating}`} · {s.subscriber_count} subscribers
-                    {s.automation_enabled && !s.automation_paused && " · Automated"}
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                  <PerformanceMetrics performance={s.performance} compact />
-                  <p className="line-clamp-3 text-sm text-muted-foreground">
-                    {s.description.slice(0, 160)}
-                    {s.description.length > 160 ? "…" : ""}
-                  </p>
-                  {s.tags?.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      {s.tags.map((t) => (
-                        <Badge key={t} variant="outline">
-                          {t}
-                        </Badge>
-                      ))}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </Link>
+            <StrategyCard
+              key={s.id}
+              strategy={s}
+              compareIds={compareIds}
+              onToggleCompare={toggleCompare}
+            />
           ))}
         </div>
       )}

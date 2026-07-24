@@ -12,8 +12,10 @@ from sqlalchemy.orm import selectinload
 from app.auth import AuthUser
 from app.identity_client import fetch_user_name, fetch_user_names
 from app.models import (
+    ExecutionMode,
     Review,
     RiskLevel,
+    SignalMode,
     Strategy,
     StrategyPerformance,
     StrategyStatus,
@@ -32,6 +34,7 @@ from app.schemas import (
     StrategyUpdate,
     SubscribeRequest,
     SubscriptionOut,
+    SubscriptionUpdate,
 )
 
 
@@ -101,6 +104,25 @@ async def _get_strategy(db: AsyncSession, strategy_id: UUID) -> Strategy | None:
         select(Strategy).where(Strategy.id == strategy_id).options(*_strategy_load_options())
     )
     return result.scalar_one_or_none()
+
+
+def _subscription_out(sub: Subscription, *, strategy_title: str | None = None, guru_name: str | None = None) -> SubscriptionOut:
+    return SubscriptionOut(
+        id=sub.id,
+        strategy_id=sub.strategy_id,
+        subscriber_user_id=sub.subscriber_user_id,
+        broker_account_id=sub.broker_account_id,
+        execution_mode=sub.execution_mode,
+        signal_mode=sub.signal_mode,
+        max_notional_per_trade=sub.max_notional_per_trade,
+        max_daily_loss=sub.max_daily_loss,
+        max_open_positions=sub.max_open_positions,
+        status=sub.status,
+        created_at=sub.created_at,
+        cancelled_at=sub.cancelled_at,
+        strategy_title=strategy_title,
+        guru_name=guru_name,
+    )
 
 
 async def create_strategy(db: AsyncSession, user: AuthUser, body: StrategyCreate) -> StrategyOut:
@@ -350,11 +372,21 @@ async def subscribe(
         sub.status = SubscriptionStatus.ACTIVE
         sub.cancelled_at = None
         sub.broker_account_id = body.broker_account_id
+        sub.execution_mode = body.execution_mode
+        sub.signal_mode = body.signal_mode
+        sub.max_notional_per_trade = body.max_notional_per_trade
+        sub.max_daily_loss = body.max_daily_loss
+        sub.max_open_positions = body.max_open_positions
     else:
         sub = Subscription(
             strategy_id=strategy_id,
             subscriber_user_id=user.id,
             broker_account_id=body.broker_account_id,
+            execution_mode=body.execution_mode,
+            signal_mode=body.signal_mode,
+            max_notional_per_trade=body.max_notional_per_trade,
+            max_daily_loss=body.max_daily_loss,
+            max_open_positions=body.max_open_positions,
             status=SubscriptionStatus.ACTIVE,
         )
         db.add(sub)
@@ -373,15 +405,36 @@ async def subscribe(
         amount=strategy.monthly_price,
     )
 
-    return SubscriptionOut(
-        id=sub.id,
-        strategy_id=sub.strategy_id,
-        subscriber_user_id=sub.subscriber_user_id,
-        broker_account_id=sub.broker_account_id,
-        status=sub.status,
-        created_at=sub.created_at,
-        cancelled_at=sub.cancelled_at,
-        strategy_title=strategy.title,
+    return _subscription_out(sub, strategy_title=strategy.title, guru_name=strategy.guru_name)
+
+
+async def update_subscription(
+    db: AsyncSession, user: AuthUser, subscription_id: UUID, body: SubscriptionUpdate
+) -> SubscriptionOut:
+    result = await db.execute(
+        select(Subscription)
+        .where(Subscription.id == subscription_id)
+        .options(selectinload(Subscription.strategy))
+    )
+    sub = result.scalar_one_or_none()
+    if sub is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscription not found")
+    if sub.subscriber_user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your subscription")
+    if sub.status != SubscriptionStatus.ACTIVE:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Subscription is not active")
+
+    data = body.model_dump(exclude_unset=True)
+    for key, value in data.items():
+        setattr(sub, key, value)
+
+    await db.commit()
+    await db.refresh(sub)
+    strategy = sub.strategy
+    return _subscription_out(
+        sub,
+        strategy_title=strategy.title if strategy else None,
+        guru_name=strategy.guru_name if strategy else None,
     )
 
 
@@ -409,14 +462,8 @@ async def list_my_subscriptions(db: AsyncSession, user: AuthUser) -> list[Subscr
     outs: list[SubscriptionOut] = []
     for sub in result.scalars().all():
         outs.append(
-            SubscriptionOut(
-                id=sub.id,
-                strategy_id=sub.strategy_id,
-                subscriber_user_id=sub.subscriber_user_id,
-                broker_account_id=sub.broker_account_id,
-                status=sub.status,
-                created_at=sub.created_at,
-                cancelled_at=sub.cancelled_at,
+            _subscription_out(
+                sub,
                 strategy_title=sub.strategy.title if sub.strategy else None,
                 guru_name=sub.strategy.guru_name if sub.strategy else None,
             )
@@ -498,14 +545,8 @@ async def list_active_subscriptions_for_strategy(
         .order_by(Subscription.created_at.desc())
     )
     return [
-        SubscriptionOut(
-            id=sub.id,
-            strategy_id=sub.strategy_id,
-            subscriber_user_id=sub.subscriber_user_id,
-            broker_account_id=sub.broker_account_id,
-            status=sub.status,
-            created_at=sub.created_at,
-            cancelled_at=sub.cancelled_at,
+        _subscription_out(
+            sub,
             strategy_title=strategy.title,
             guru_name=strategy.guru_name,
         )

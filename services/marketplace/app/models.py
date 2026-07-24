@@ -38,6 +38,21 @@ class SubscriptionStatus(str, enum.Enum):
     CANCELLED = "cancelled"
 
 
+class ExecutionMode(str, enum.Enum):
+    PAPER = "paper"
+    LIVE = "live"
+
+
+def _enum_values(enum_cls: type[enum.Enum]) -> list[str]:
+    return [member.value for member in enum_cls]
+
+
+class SignalMode(str, enum.Enum):
+    AUTO = "auto"
+    APPROVE = "approve"
+    NOTIFY_ONLY = "notify_only"
+
+
 class Strategy(Base):
     __tablename__ = "strategies"
 
@@ -106,6 +121,29 @@ class Subscription(Base):
     )
     subscriber_user_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), index=True, nullable=False)
     broker_account_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    execution_mode: Mapped[ExecutionMode] = mapped_column(
+        Enum(
+            ExecutionMode,
+            name="execution_mode",
+            values_callable=_enum_values,
+            native_enum=False,
+        ),
+        default=ExecutionMode.PAPER,
+        nullable=False,
+    )
+    signal_mode: Mapped[SignalMode] = mapped_column(
+        Enum(
+            SignalMode,
+            name="signal_mode",
+            values_callable=_enum_values,
+            native_enum=False,
+        ),
+        default=SignalMode.AUTO,
+        nullable=False,
+    )
+    max_notional_per_trade: Mapped[float | None] = mapped_column(Float)
+    max_daily_loss: Mapped[float | None] = mapped_column(Float)
+    max_open_positions: Mapped[int | None] = mapped_column(Integer)
     status: Mapped[SubscriptionStatus] = mapped_column(
         Enum(SubscriptionStatus, name="subscription_status"),
         default=SubscriptionStatus.ACTIVE,

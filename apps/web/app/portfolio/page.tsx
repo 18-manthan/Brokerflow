@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { DollarSign, Download, RefreshCw, TrendingUp, Wallet } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
-import { EquityChart } from "@/components/charts/equity-chart";
+import { EquityChart } from "@/components/charts/equity-chart-lazy";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import { MessageSquare, Ticket } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { Alert } from "@/components/ui/alert";
@@ -14,38 +13,24 @@ import { Input } from "@/components/ui/input";
 import { LoadingScreen } from "@/components/ui/loading-screen";
 import { PageHeader } from "@/components/ui/page-header";
 import { Textarea } from "@/components/ui/textarea";
-import { api, type DisputeTicket, type User } from "@/lib/api";
-import { LOGIN_PATH } from "@/lib/auth";
+import { useRequireAuth } from "@/hooks/use-require-auth";
+import { getToken } from "@/lib/auth";
+import { api, type DisputeTicket } from "@/lib/api";
 
 export default function SupportPage() {
-  const router = useRouter();
-  const [user, setUser] = useState<User | null>(null);
+  const { user, token, loading, isGuru, isAdmin } = useRequireAuth();
   const [tickets, setTickets] = useState<DisputeTicket[]>([]);
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const isGuru = Boolean(user && (user.roles.includes("GURU") || user.roles.includes("ADMIN")));
-  const isAdmin = Boolean(user?.roles.includes("ADMIN"));
-
   useEffect(() => {
-    const token = localStorage.getItem("hft_token");
-    if (!token) {
-      router.replace(LOGIN_PATH);
-      return;
-    }
-    api
-      .me(token)
-      .then(async (me) => {
-        setUser(me);
-        setTickets(await api.listTickets(token));
-      })
-      .catch(() => {
-        localStorage.removeItem("hft_token");
-        router.replace(LOGIN_PATH);
-      });
-  }, [router]);
+    if (!token) return;
+    api.listTickets(token).then(setTickets).catch(() => {
+      setError("Failed to load tickets");
+    });
+  }, [token]);
 
   async function submit() {
     const token = localStorage.getItem("hft_token");
@@ -64,7 +49,7 @@ export default function SupportPage() {
     }
   }
 
-  if (!user) {
+  if (loading || !user) {
     return (
       <AppShell signedIn>
         <LoadingScreen label="Loading support" />

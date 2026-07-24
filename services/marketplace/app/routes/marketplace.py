@@ -18,6 +18,7 @@ from app.schemas import (
     StrategyUpdate,
     SubscribeRequest,
     SubscriptionOut,
+    SubscriptionUpdate,
     TemplateOut,
 )
 
@@ -164,6 +165,16 @@ async def subscribe(
     db: AsyncSession = Depends(get_db),
 ) -> SubscriptionOut:
     return await marketplace_service.subscribe(db, user, strategy_id, body or SubscribeRequest())
+
+
+@router.patch("/subscriptions/{subscription_id}", response_model=SubscriptionOut)
+async def patch_subscription(
+    subscription_id: UUID,
+    body: SubscriptionUpdate,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> SubscriptionOut:
+    return await marketplace_service.update_subscription(db, user, subscription_id, body)
 
 
 @router.delete("/subscriptions/{subscription_id}", status_code=status.HTTP_204_NO_CONTENT)

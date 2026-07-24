@@ -9,7 +9,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { api, type User } from "@/lib/api";
+import { type User } from "@/lib/api";
+import { fetchMeCached, getCachedMe, invalidateMeCache } from "@/lib/auth-me-cache";
 import { clearToken, getToken, isAdminRole, isGuruRole, setToken } from "@/lib/auth";
 
 type AuthContextValue = {
@@ -38,23 +39,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     setTokenState(authToken);
-    const me = await api.me(authToken);
+    const me = await fetchMeCached(authToken, { force: true });
     setUser(me);
   }, []);
 
   const setSession = useCallback(async (accessToken: string, nextUser?: User) => {
     setToken(accessToken);
     setTokenState(accessToken);
+    invalidateMeCache();
     if (nextUser) {
       setUser(nextUser);
       return;
     }
-    const me = await api.me(accessToken);
+    const me = await fetchMeCached(accessToken);
     setUser(me);
   }, []);
 
   const clearSession = useCallback(() => {
     clearToken();
+    invalidateMeCache();
     setTokenState(null);
     setUser(null);
   }, []);
@@ -66,30 +69,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     setTokenState(authToken);
-    api
-      .me(authToken)
+
+    const cachedUser = getCachedMe(authToken);
+    if (cachedUser) {
+      setUser(cachedUser);
+      setLoading(false);
+      fetchMeCached(authToken)
+        .then(setUser)
+        .catch(() => {
+          clearToken();
+          invalidateMeCache();
+          setTokenState(null);
+          setUser(null);
+        });
+      return;
+    }
+
+    fetchMeCached(authToken)
       .then(setUser)
       .catch(() => {
         clearToken();
+        invalidateMeCache();
         setTokenState(null);
         setUser(null);
       })
       .finally(() => setLoading(false));
   }, []);
 
-  const roles = user?.roles ?? [];
   const value = useMemo(
     () => ({
       user,
       token,
       loading,
-      isGuru: isGuruRole(roles),
-      isAdmin: isAdminRole(roles),
+      isGuru: isGuruRole(user?.roles ?? []),
+      isAdmin: isAdminRole(user?.roles ?? []),
       setSession,
       clearSession,
       refreshUser,
     }),
-    [user, token, loading, roles, setSession, clearSession, refreshUser]
+    [user, token, loading, setSession, clearSession, refreshUser]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

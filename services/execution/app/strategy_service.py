@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
@@ -70,9 +71,12 @@ async def compute_my_strategy_pnl(db: AsyncSession, user: AuthUser) -> list[Stra
         by_strategy[o.strategy_id].append(o)
 
     outs: list[StrategyPnlOut] = []
+    month_start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     for strategy_id, strat_orders in by_strategy.items():
         buy_value = 0.0
         sell_value = 0.0
+        month_buy = 0.0
+        month_sell = 0.0
         trade_count = 0
         wins = 0
         closed = 0
@@ -84,11 +88,16 @@ async def compute_my_strategy_pnl(db: AsyncSession, user: AuthUser) -> list[Stra
             qty = float(order.filled_quantity or order.quantity)
             price = float(order.average_fill_price or 0.0)
             sym = order.symbol.upper()
+            in_month = order.created_at >= month_start
             if order.side == SignalSide.BUY:
                 buy_value += qty * price
+                if in_month:
+                    month_buy += qty * price
                 lots[sym].append((qty, price))
             else:
                 sell_value += qty * price
+                if in_month:
+                    month_sell += qty * price
                 remaining = qty
                 pnl = 0.0
                 while remaining > 0 and lots[sym]:
@@ -106,6 +115,7 @@ async def compute_my_strategy_pnl(db: AsyncSession, user: AuthUser) -> list[Stra
                         wins += 1
 
         realized_pnl = sell_value - buy_value
+        pnl_this_month = month_sell - month_buy
         open_qty = sum(q for sym_lots in lots.values() for q, _ in sym_lots)
         outs.append(
             StrategyPnlOut(
@@ -117,6 +127,7 @@ async def compute_my_strategy_pnl(db: AsyncSession, user: AuthUser) -> list[Stra
                 realized_pnl=round(realized_pnl, 2),
                 open_quantity=round(open_qty, 4),
                 win_rate=round(wins / closed, 4) if closed else 0.0,
+                pnl_this_month=round(pnl_this_month, 2),
             )
         )
 

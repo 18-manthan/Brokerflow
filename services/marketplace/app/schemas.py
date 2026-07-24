@@ -5,7 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.models import RiskLevel, StrategyStatus, SubscriptionStatus
+from app.models import ExecutionMode, RiskLevel, SignalMode, StrategyStatus, SubscriptionStatus
 
 
 class PerformanceOut(BaseModel):
@@ -126,6 +126,20 @@ class AutomatedStrategyOut(BaseModel):
 
 class SubscribeRequest(BaseModel):
     broker_account_id: UUID | None = None
+    execution_mode: ExecutionMode = ExecutionMode.PAPER
+    signal_mode: SignalMode = SignalMode.AUTO
+    max_notional_per_trade: float | None = Field(default=None, ge=0)
+    max_daily_loss: float | None = Field(default=None, ge=0)
+    max_open_positions: int | None = Field(default=None, ge=1)
+
+
+class SubscriptionUpdate(BaseModel):
+    broker_account_id: UUID | None = None
+    execution_mode: ExecutionMode | None = None
+    signal_mode: SignalMode | None = None
+    max_notional_per_trade: float | None = Field(default=None, ge=0)
+    max_daily_loss: float | None = Field(default=None, ge=0)
+    max_open_positions: int | None = Field(default=None, ge=1)
 
 
 class SubscriptionOut(BaseModel):
@@ -133,6 +147,11 @@ class SubscriptionOut(BaseModel):
     strategy_id: UUID
     subscriber_user_id: UUID
     broker_account_id: UUID | None
+    execution_mode: ExecutionMode
+    signal_mode: SignalMode
+    max_notional_per_trade: float | None = None
+    max_daily_loss: float | None = None
+    max_open_positions: int | None = None
     status: SubscriptionStatus
     created_at: datetime
     cancelled_at: datetime | None = None

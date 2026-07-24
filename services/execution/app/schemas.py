@@ -49,6 +49,7 @@ class OrderOut(BaseModel):
     average_fill_price: float | None
     filled_quantity: float
     error_message: str | None
+    signal_price: float | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -131,3 +132,24 @@ class StrategyPnlOut(BaseModel):
     realized_pnl: float
     open_quantity: float
     win_rate: float
+    pnl_this_month: float = 0.0
+
+
+class PendingSignalOut(BaseModel):
+    id: UUID
+    signal_id: UUID
+    subscription_id: UUID
+    subscriber_user_id: UUID
+    strategy_id: UUID
+    broker_account_id: UUID | None
+    symbol: str
+    side: SignalSide
+    quantity: float
+    order_type: SignalOrderType
+    limit_price: float | None
+    signal_price: float | None
+    status: str
+    created_at: datetime
+    strategy_title: str | None = None
+
+    model_config = {"from_attributes": True}

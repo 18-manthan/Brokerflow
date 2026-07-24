@@ -18,6 +18,7 @@ from app.schemas import (
     StrategyBacktestResult,
     StrategyPnlOut,
     SignalSummaryOut,
+    PendingSignalOut,
 )
 
 router = APIRouter(prefix="/execution", tags=["execution"])
@@ -41,6 +42,32 @@ async def list_strategy_signals(
 ) -> list[SignalSummaryOut]:
     """Recent signals for chart markers — public read for marketplace demos."""
     return await execution_service.list_signals_for_strategy(db, strategy_id, limit=limit)
+
+
+@router.get("/signals/pending", response_model=list[PendingSignalOut])
+async def list_pending_signals(
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[PendingSignalOut]:
+    return await execution_service.list_pending_signals(db, user)
+
+
+@router.post("/signals/pending/{pending_id}/approve", response_model=OrderOut)
+async def approve_pending_signal(
+    pending_id: UUID,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> OrderOut:
+    return await execution_service.approve_pending_signal(db, user, pending_id)
+
+
+@router.post("/signals/pending/{pending_id}/skip", response_model=PendingSignalOut)
+async def skip_pending_signal(
+    pending_id: UUID,
+    user: AuthUser = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> PendingSignalOut:
+    return await execution_service.skip_pending_signal(db, user, pending_id)
 
 
 @router.get("/signals", response_model=list[SignalOut])

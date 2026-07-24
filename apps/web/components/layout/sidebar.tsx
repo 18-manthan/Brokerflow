@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { memo, useCallback, useState } from "react";
 import {
   Activity,
   Bell,
   Brain,
+  GitCompare,
   ChevronLeft,
   ChevronRight,
   CreditCard,
@@ -16,13 +17,15 @@ import {
   LineChart,
   LogOut,
   Shield,
+  Radio,
   ShoppingBag,
   Sparkles,
   Wallet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { LOGIN_PATH, rolesFromToken, getToken, isAdminRole, isGuruRole } from "@/lib/auth";
+import { LOGIN_PATH } from "@/lib/auth";
 import { useAuth } from "@/contexts/auth-context";
+import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
 import { Brand } from "@/components/layout/brand";
 import { Button } from "@/components/ui/button";
 
@@ -42,7 +45,9 @@ const NAV: { title: string; items: NavItem[] }[] = [
     title: "Trading",
     items: [
       { href: "/marketplace", label: "Marketplace", icon: ShoppingBag },
+      { href: "/marketplace/compare", label: "Compare", icon: GitCompare },
       { href: "/subscriptions", label: "Subscriptions", icon: Layers, signedInOnly: true },
+      { href: "/signals/pending", label: "Pending signals", icon: Radio, signedInOnly: true },
       { href: "/orders", label: "Orders", icon: Activity, signedInOnly: true },
       { href: "/portfolio", label: "Portfolio", icon: Wallet, signedInOnly: true },
     ],
@@ -64,7 +69,150 @@ const NAV: { title: string; items: NavItem[] }[] = [
   },
 ];
 
-export function Sidebar({
+const SidebarNavLink = memo(function SidebarNavLink({
+  href,
+  label,
+  icon: Icon,
+  active,
+  collapsed,
+  showUnreadDot,
+  unreadCount,
+  onNavigate,
+}: {
+  href: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  active: boolean;
+  collapsed: boolean;
+  showUnreadDot?: boolean;
+  unreadCount?: number;
+  onNavigate?: () => void;
+}) {
+  return (
+    <li>
+      <Link
+        href={href}
+        prefetch
+        onClick={onNavigate}
+        className={cn(
+          "flex items-center gap-3 rounded-md px-2.5 py-2 text-sm font-medium transition-colors",
+          active
+            ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-sm"
+            : "text-sidebar-foreground/80 hover:bg-white/5 hover:text-sidebar-foreground",
+          collapsed && "justify-center px-2"
+        )}
+        title={
+          collapsed
+            ? `${label}${showUnreadDot && unreadCount ? ` (${unreadCount} unread)` : ""}`
+            : undefined
+        }
+        aria-label={
+          showUnreadDot && unreadCount ? `${label}, ${unreadCount} unread` : label
+        }
+      >
+        <span className="relative shrink-0">
+          <Icon className="h-4 w-4" aria-hidden />
+          {showUnreadDot && (
+            <span
+              className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-destructive ring-2 ring-sidebar"
+              aria-hidden
+            />
+          )}
+        </span>
+        {!collapsed && <span>{label}</span>}
+      </Link>
+    </li>
+  );
+});
+
+function SidebarNav({
+  collapsed,
+  resolvedSignedIn,
+  isGuru,
+  isAdmin,
+  unreadNotifications,
+  onNavigate,
+}: {
+  collapsed: boolean;
+  resolvedSignedIn: boolean;
+  isGuru: boolean;
+  isAdmin: boolean;
+  unreadNotifications: number;
+  onNavigate?: () => void;
+}) {
+  const pathname = usePathname();
+
+  return (
+    <nav className="flex-1 overflow-y-auto scrollbar-thin px-3 py-4">
+      {NAV.map((group) => {
+        const items = group.items.filter((item) => !item.signedInOnly || resolvedSignedIn);
+        if (items.length === 0) return null;
+        return (
+          <div key={group.title} className="mb-6">
+            {!collapsed && (
+              <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-widest text-sidebar-muted">
+                {group.title}
+              </p>
+            )}
+            <ul className="space-y-0.5">
+              {items.map((item) => {
+                const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                const showUnreadDot = item.href === "/notifications" && unreadNotifications > 0;
+                return (
+                  <SidebarNavLink
+                    key={item.href}
+                    href={item.href}
+                    label={item.label}
+                    icon={item.icon}
+                    active={active}
+                    collapsed={collapsed}
+                    showUnreadDot={showUnreadDot}
+                    unreadCount={unreadNotifications}
+                    onNavigate={onNavigate}
+                  />
+                );
+              })}
+            </ul>
+          </div>
+        );
+      })}
+
+      {resolvedSignedIn && isGuru && (
+        <div className="mb-6">
+          {!collapsed && (
+            <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-widest text-sidebar-muted">Guru</p>
+          )}
+          <SidebarNavLink
+            href="/guru/strategies"
+            label="Strategies"
+            icon={Sparkles}
+            active={pathname.startsWith("/guru")}
+            collapsed={collapsed}
+            onNavigate={onNavigate}
+          />
+        </div>
+      )}
+
+      {resolvedSignedIn && isAdmin && (
+        <div className="mb-6">
+          {!collapsed && (
+            <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-widest text-sidebar-muted">Admin</p>
+          )}
+          <SidebarNavLink
+            href="/admin"
+            label="Operations"
+            icon={LineChart}
+            active={pathname.startsWith("/admin")}
+            collapsed={collapsed}
+            onNavigate={onNavigate}
+          />
+        </div>
+      )}
+    </nav>
+  );
+}
+
+function SidebarInner({
   signedIn = true,
   showGuru,
   showAdmin,
@@ -77,28 +225,19 @@ export function Sidebar({
   mobileOpen?: boolean;
   onMobileClose?: () => void;
 }) {
-  const pathname = usePathname();
   const router = useRouter();
-  const { clearSession } = useAuth();
+  const { clearSession, isGuru: authGuru, isAdmin: authAdmin, user, loading: authLoading } = useAuth();
   const [collapsed, setCollapsed] = useState(false);
-  const [roles, setRoles] = useState<string[]>([]);
-  const [resolvedSignedIn, setResolvedSignedIn] = useState(false);
+  const { unread: unreadNotifications } = useUnreadNotifications();
 
-  useEffect(() => {
-    setResolvedSignedIn(signedIn);
-  }, [signedIn]);
+  const resolvedSignedIn = signedIn && (authLoading || Boolean(user));
+  const isGuru = showGuru ?? authGuru;
+  const isAdmin = showAdmin ?? authAdmin;
 
-  useEffect(() => {
-    if (resolvedSignedIn) setRoles(rolesFromToken(getToken()));
-  }, [resolvedSignedIn]);
-
-  const isGuru = showGuru ?? isGuruRole(roles);
-  const isAdmin = showAdmin ?? isAdminRole(roles);
-
-  function logout() {
+  const logout = useCallback(() => {
     clearSession();
     router.replace(LOGIN_PATH);
-  }
+  }, [clearSession, router]);
 
   const content = (
     <aside
@@ -109,7 +248,7 @@ export function Sidebar({
     >
       <div className={cn("flex h-14 items-center border-b border-sidebar-border px-4", collapsed && "justify-center px-2")}>
         {collapsed ? (
-          <Link href={resolvedSignedIn ? "/dashboard" : "/"} className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
+          <Link href={resolvedSignedIn ? "/dashboard" : "/"} prefetch className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-sm font-bold text-primary-foreground">
             B
           </Link>
         ) : (
@@ -117,90 +256,14 @@ export function Sidebar({
         )}
       </div>
 
-      <nav className="flex-1 overflow-y-auto scrollbar-thin px-3 py-4">
-        {NAV.map((group) => {
-          const items = group.items.filter((item) => !item.signedInOnly || resolvedSignedIn);
-          if (items.length === 0) return null;
-          return (
-            <div key={group.title} className="mb-6">
-              {!collapsed && (
-                <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-widest text-sidebar-muted">
-                  {group.title}
-                </p>
-              )}
-              <ul className="space-y-0.5">
-                {items.map((item) => {
-                  const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
-                  const Icon = item.icon;
-                  return (
-                    <li key={item.href}>
-                      <Link
-                        href={item.href}
-                        onClick={onMobileClose}
-                        className={cn(
-                          "flex items-center gap-3 rounded-md px-2.5 py-2 text-sm font-medium transition-colors",
-                          active
-                            ? "bg-sidebar-accent text-sidebar-accent-foreground shadow-sm"
-                            : "text-sidebar-foreground/80 hover:bg-white/5 hover:text-sidebar-foreground",
-                          collapsed && "justify-center px-2"
-                        )}
-                        title={collapsed ? item.label : undefined}
-                      >
-                        <Icon className="h-4 w-4 shrink-0" aria-hidden />
-                        {!collapsed && <span>{item.label}</span>}
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          );
-        })}
-
-        {resolvedSignedIn && isGuru && (
-          <div className="mb-6">
-            {!collapsed && (
-              <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-widest text-sidebar-muted">Guru</p>
-            )}
-            <Link
-              href="/guru/strategies"
-              onClick={onMobileClose}
-              className={cn(
-                "flex items-center gap-3 rounded-md px-2.5 py-2 text-sm font-medium transition-colors",
-                pathname.startsWith("/guru")
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                  : "text-sidebar-foreground/80 hover:bg-white/5",
-                collapsed && "justify-center"
-              )}
-            >
-              <Sparkles className="h-4 w-4" aria-hidden />
-              {!collapsed && <span>Strategies</span>}
-            </Link>
-          </div>
-        )}
-
-        {resolvedSignedIn && isAdmin && (
-          <div className="mb-6">
-            {!collapsed && (
-              <p className="mb-2 px-2 text-[10px] font-semibold uppercase tracking-widest text-sidebar-muted">Admin</p>
-            )}
-            <Link
-              href="/admin"
-              onClick={onMobileClose}
-              className={cn(
-                "flex items-center gap-3 rounded-md px-2.5 py-2 text-sm font-medium transition-colors",
-                pathname.startsWith("/admin")
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                  : "text-sidebar-foreground/80 hover:bg-white/5",
-                collapsed && "justify-center"
-              )}
-            >
-              <LineChart className="h-4 w-4" aria-hidden />
-              {!collapsed && <span>Operations</span>}
-            </Link>
-          </div>
-        )}
-      </nav>
+      <SidebarNav
+        collapsed={collapsed}
+        resolvedSignedIn={resolvedSignedIn}
+        isGuru={isGuru}
+        isAdmin={isAdmin}
+        unreadNotifications={unreadNotifications}
+        onNavigate={onMobileClose}
+      />
 
       <div className="border-t border-sidebar-border p-3 space-y-1">
         <Button
@@ -226,7 +289,7 @@ export function Sidebar({
             {!collapsed && <span className="ml-2">Sign out</span>}
           </Button>
         ) : (
-          <Link href={LOGIN_PATH} onClick={onMobileClose}>
+          <Link href={LOGIN_PATH} prefetch onClick={onMobileClose}>
             <Button
               type="button"
               variant="default"
@@ -262,3 +325,5 @@ export function Sidebar({
     </>
   );
 }
+
+export const Sidebar = memo(SidebarInner);

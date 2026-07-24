@@ -12,6 +12,7 @@ import { LoadingScreen } from "@/components/ui/loading-screen";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { useRequireAuth } from "@/hooks/use-require-auth";
+import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
 import { getToken } from "@/lib/auth";
 import {
   api,
@@ -20,6 +21,7 @@ import {
   type NotificationChannel,
   type NotificationPreference,
 } from "@/lib/api";
+import { NotificationItem } from "@/components/notifications/notification-item";
 
 const CHANNELS: NotificationChannel[] = ["in_app", "email", "sms", "push"];
 const CATEGORIES: NotificationCategory[] = [
@@ -32,6 +34,7 @@ const CATEGORIES: NotificationCategory[] = [
 
 export default function NotificationsPage() {
   const { user, token, loading, isGuru } = useRequireAuth();
+  const { refresh: refreshUnreadBadge } = useUnreadNotifications();
   const [items, setItems] = useState<AppNotification[]>([]);
   const [prefs, setPrefs] = useState<NotificationPreference[]>([]);
   const [unread, setUnread] = useState(0);
@@ -107,6 +110,7 @@ export default function NotificationsPage() {
     try {
       await api.markNotificationRead(authToken, id);
       await refresh(authToken);
+      refreshUnreadBadge();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to mark read");
     } finally {
@@ -121,6 +125,7 @@ export default function NotificationsPage() {
     try {
       await api.markAllNotificationsRead(authToken);
       await refresh(authToken);
+      refreshUnreadBadge();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to mark all read");
     } finally {
@@ -175,35 +180,12 @@ export default function NotificationsPage() {
           ) : (
             <div className="space-y-3">
               {items.map((n) => (
-                <div
+                <NotificationItem
                   key={n.id}
-                  className={`flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-start sm:justify-between ${
-                    n.read ? "border-border opacity-70" : "border-primary/40 bg-primary/5"
-                  }`}
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="font-medium">{n.title}</p>
-                      <Badge variant="secondary">{n.category}</Badge>
-                      {!n.read && <Badge variant="default">New</Badge>}
-                    </div>
-                    <p className="text-sm text-muted-foreground">{n.body}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {new Date(n.created_at).toLocaleString()}
-                    </p>
-                  </div>
-                  {!n.read && (
-                    <Button
-                      variant="secondary"
-                      type="button"
-                      size="sm"
-                      disabled={busy === n.id}
-                      onClick={() => markRead(n.id)}
-                    >
-                      Mark read
-                    </Button>
-                  )}
-                </div>
+                  notification={n}
+                  busy={busy === n.id}
+                  onMarkRead={markRead}
+                />
               ))}
             </div>
           )}
