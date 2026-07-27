@@ -6,11 +6,14 @@ import { memo } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { AppNotification } from "@/lib/api";
+import { ExecutionModeBadge } from "@/components/marketplace/execution-mode-toggle";
 import {
   categoryAccent,
   notificationHref,
   notificationIcon,
   notificationType,
+  signalNotificationAction,
+  signalNotificationTradeLine,
 } from "@/components/notifications/notification-utils";
 
 export const NotificationItem = memo(function NotificationItem({
@@ -28,6 +31,12 @@ export const NotificationItem = memo(function NotificationItem({
   const { Icon, className: iconClass } = notificationIcon(n);
   const href = notificationHref(n);
   const type = notificationType(n);
+  const signalAction = signalNotificationAction(n);
+  const signalTradeLine = signalNotificationTradeLine(n);
+  const executionMode =
+    n.payload?.execution_mode === "live" || n.payload?.execution_mode === "paper"
+      ? n.payload.execution_mode
+      : null;
 
   function open() {
     if (!n.read) onMarkRead?.(n.id);
@@ -61,8 +70,20 @@ export const NotificationItem = memo(function NotificationItem({
             </Badge>
           )}
           {!n.read && <Badge variant="default">New</Badge>}
+          {executionMode && <ExecutionModeBadge mode={executionMode} />}
+          {signalAction && (
+            <Badge
+              variant={signalAction === "Tap to approve" ? "default" : "secondary"}
+              className="text-xs"
+            >
+              {signalAction}
+            </Badge>
+          )}
         </div>
         <p className="text-sm text-muted-foreground">{n.body}</p>
+        {signalTradeLine && (
+          <p className="text-sm font-medium">{signalTradeLine}</p>
+        )}
         {!compact && (
           <p className="text-xs text-muted-foreground">
             {new Date(n.created_at).toLocaleString()}

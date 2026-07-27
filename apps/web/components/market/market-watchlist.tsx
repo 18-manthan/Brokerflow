@@ -13,6 +13,9 @@ import { cn } from "@/lib/utils";
 
 const BARS_REFRESH_MS = 120_000;
 const BARS_FETCH_GAP_MS = 150;
+const QUOTE_POLL_MS = 3_000;
+const QUOTE_ERROR_HINT =
+  "Add a market data API key or set MARKET_DATA_ALLOW_SYNTHETIC=true in .env for offline demo prices.";
 
 type WatchItem = {
   symbol: string;
@@ -64,6 +67,41 @@ export function MarketWatchlist({
     }
   }, [token, unique.join(",")]);
 
+  const loadQuotes = useCallback(async () => {
+    if (unique.length === 0) return;
+    for (let i = 0; i < unique.length; i += 1) {
+      const symbol = unique[i];
+      try {
+        const quote = await api.getMarketQuote(token, symbol);
+        setItems((prev) =>
+          prev.map((item) =>
+            item.symbol === symbol && !item.quote
+              ? { ...item, quote, error: undefined }
+              : item
+          )
+        );
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setItems((prev) =>
+          prev.map((item) =>
+            item.symbol === symbol && !item.quote
+              ? {
+                  ...item,
+                  error:
+                    message.includes("Live market data unavailable") || message.includes("Not Found")
+                      ? `${message} ${QUOTE_ERROR_HINT}`
+                      : message,
+                }
+              : item
+          )
+        );
+      }
+      if (i < unique.length - 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, BARS_FETCH_GAP_MS));
+      }
+    }
+  }, [token, unique.join(",")]);
+
   useEffect(() => {
     setItems(unique.map((symbol) => ({ symbol, quote: null, bars: [] })));
   }, [unique.join(",")]);
@@ -73,6 +111,12 @@ export function MarketWatchlist({
     const id = window.setInterval(loadBars, BARS_REFRESH_MS);
     return () => window.clearInterval(id);
   }, [loadBars]);
+
+  useEffect(() => {
+    loadQuotes();
+    const id = window.setInterval(loadQuotes, QUOTE_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [loadQuotes]);
 
   useEffect(() => {
     if (unique.length === 0) return;
@@ -104,7 +148,17 @@ export function MarketWatchlist({
     };
 
     const unsubs = unique.map((sym) =>
-      marketStreamClient.subscribe(sym, token, (q) => applyQuote(sym, q))
+      marketStreamClient.subscribe(
+        sym,
+        token,
+        (q) => applyQuote(sym, q),
+        (message) =>
+          setItems((prev) =>
+            prev.map((item) =>
+              item.symbol === sym && !item.quote ? { ...item, error: message } : item
+            )
+          )
+      )
     );
     return () => unsubs.forEach((u) => u());
   }, [token, unique.join(",")]);
@@ -126,7 +180,7 @@ export function MarketWatchlist({
           </div>
           <div className="flex flex-wrap gap-2">
             <Badge variant={connected ? "success" : "outline"} className="font-normal">
-              {connected ? "Streaming" : "Connecting…"}
+              {connected ? (mode === "poll" ? "Poll stream" : "Live stream") : "Connecting…"}
             </Badge>
             {mode && (
               <Badge variant="secondary" className="font-normal text-xs">
@@ -171,7 +225,9 @@ export function MarketWatchlist({
                         )}
                       </div>
                     ) : (
-                      <p className="text-xs text-muted-foreground">Waiting for stream…</p>
+                      <p className="text-xs text-muted-foreground">
+                        {connected ? "Waiting for quotes…" : "Connecting to market stream…"}
+                      </p>
                     )}
                   </div>
                   <MiniSparkline

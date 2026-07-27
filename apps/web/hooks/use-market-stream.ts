@@ -42,6 +42,7 @@ export function useMarketStreamStatus(token: string | null) {
 
   useEffect(() => {
     if (!token) return;
+    marketStreamClient.connect(token);
     const unsub = marketStreamClient.subscribeStatus(({ connected: c, mode: m }) => {
       setConnected(c);
       setMode(m);

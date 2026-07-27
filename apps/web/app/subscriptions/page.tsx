@@ -13,7 +13,7 @@ import { LoadingScreen } from "@/components/ui/loading-screen";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TBody, TD, TH, THead, TR } from "@/components/ui/table";
 import { GuruByline } from "@/components/marketplace/guru-byline";
-import { ExecutionModeBadge } from "@/components/marketplace/execution-mode-toggle";
+import { ExecutionModeBadge, SignalModeBadge } from "@/components/marketplace/execution-mode-toggle";
 import { ProfitJourneyBanner, ProfitJourneyTimeline } from "@/components/marketplace/profit-journey-banner";
 import { PnlChart, PnlHeadline } from "@/components/charts/pnl-chart-lazy";
 import { SubscriptionSettingsPanel } from "@/components/subscriptions/subscription-settings-panel";
@@ -184,8 +184,8 @@ export default function SubscriptionsPage() {
                       <TD>
                         <ExecutionModeBadge mode={s.execution_mode ?? "paper"} />
                       </TD>
-                      <TD className="text-xs capitalize text-muted-foreground">
-                        {(s.signal_mode ?? "auto").replace(/_/g, " ")}
+                      <TD>
+                        <SignalModeBadge mode={s.signal_mode ?? "auto"} />
                       </TD>
                       <TD>
                         <Badge variant={statusBadgeVariant(s.status)}>{s.status}</Badge>

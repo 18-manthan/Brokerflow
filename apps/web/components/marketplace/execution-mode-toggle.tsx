@@ -1,7 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
-import type { ExecutionMode } from "@/lib/api";
+import type { ExecutionMode, SignalMode } from "@/lib/api";
 
 export function ExecutionModeToggle({
   value,
@@ -57,6 +57,27 @@ export function ExecutionModeBadge({ mode }: { mode: ExecutionMode }) {
       )}
     >
       {mode}
+    </span>
+  );
+}
+
+const SIGNAL_MODE_LABELS: Record<SignalMode, string> = {
+  auto: "Auto",
+  approve: "Approve",
+  notify_only: "Notify only",
+};
+
+export function SignalModeBadge({ mode }: { mode: SignalMode }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+        mode === "auto" && "bg-violet-500/15 text-violet-700 dark:text-violet-300",
+        mode === "approve" && "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+        mode === "notify_only" && "bg-muted text-muted-foreground"
+      )}
+    >
+      {SIGNAL_MODE_LABELS[mode]}
     </span>
   );
 }

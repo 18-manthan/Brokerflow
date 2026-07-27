@@ -2,6 +2,12 @@ import type { MarketQuote } from "@/lib/api";
 
 export type StreamQuoteMessage = MarketQuote & { type?: "quote" };
 
+export type StreamErrorMessage = {
+  type: "error";
+  symbol: string;
+  message: string;
+};
+
 export type StreamHelloMessage = {
   type: "hello";
   mode: "finnhub_ws" | "poll" | string;
@@ -23,9 +29,15 @@ class MarketStreamClient {
   private symbolRefCount = new Map<string, number>();
   private quoteListeners = new Map<string, Set<QuoteListener>>();
   private statusListeners = new Set<StatusListener>();
+  private errorListeners = new Map<string, Set<(message: string) => void>>();
   private mode: string | undefined;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private intentionalClose = false;
+
+  /** Open the shared WebSocket (e.g. for status badges before symbol subscribe). */
+  connect(token: string) {
+    this.ensureConnection(token);
+  }
 
   subscribeStatus(listener: StatusListener) {
     this.statusListeners.add(listener);
@@ -58,13 +70,26 @@ class MarketStreamClient {
 
     ws.onmessage = (event) => {
       try {
-        const msg = JSON.parse(String(event.data)) as StreamQuoteMessage | StreamHelloMessage;
+        const msg = JSON.parse(String(event.data)) as
+          StreamQuoteMessage | StreamHelloMessage | StreamErrorMessage;
         if (msg.type === "hello") {
           this.mode = msg.mode;
           this.notifyStatus(true);
           return;
         }
-        if (msg.type === "quote" || (msg.symbol && msg.price != null)) {
+        if (msg.type === "error" && msg.symbol && "message" in msg) {
+          const err = msg as StreamErrorMessage;
+          const sym = err.symbol.toUpperCase();
+          const listeners = this.errorListeners.get(sym);
+          if (listeners) {
+            for (const fn of listeners) fn(err.message);
+          }
+          return;
+        }
+        if (
+          msg.type === "quote" ||
+          ("price" in msg && msg.symbol && msg.price != null)
+        ) {
           const quote = msg as StreamQuoteMessage;
           const sym = quote.symbol.toUpperCase();
           const listeners = this.quoteListeners.get(sym);
@@ -91,22 +116,35 @@ class MarketStreamClient {
     };
   }
 
-  subscribe(symbol: string, token: string, listener: QuoteListener) {
+  subscribe(
+    symbol: string,
+    token: string,
+    listener: QuoteListener,
+    onError?: (message: string) => void
+  ) {
     const sym = symbol.toUpperCase();
     this.ensureConnection(token);
     if (!this.quoteListeners.has(sym)) this.quoteListeners.set(sym, new Set());
     this.quoteListeners.get(sym)!.add(listener);
+    if (onError) {
+      if (!this.errorListeners.has(sym)) this.errorListeners.set(sym, new Set());
+      this.errorListeners.get(sym)!.add(onError);
+    }
     const count = (this.symbolRefCount.get(sym) ?? 0) + 1;
     this.symbolRefCount.set(sym, count);
     if (count === 1 && this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ action: "subscribe", symbols: [sym] }));
     }
-    return () => this.unsubscribe(sym, listener);
+    return () => this.unsubscribe(sym, listener, onError);
   }
 
-  private unsubscribe(symbol: string, listener: QuoteListener) {
+  private unsubscribe(symbol: string, listener: QuoteListener, onError?: (message: string) => void) {
     const sym = symbol.toUpperCase();
     this.quoteListeners.get(sym)?.delete(listener);
+    if (onError) {
+      this.errorListeners.get(sym)?.delete(onError);
+      if (this.errorListeners.get(sym)?.size === 0) this.errorListeners.delete(sym);
+    }
     const next = (this.symbolRefCount.get(sym) ?? 1) - 1;
     if (next <= 0) {
       this.symbolRefCount.delete(sym);

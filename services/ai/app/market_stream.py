@@ -36,6 +36,7 @@ class MarketStreamHub:
         self._finnhub_ws: Any = None
         self._finnhub_subscribed: set[str] = set()
         self._mode = "poll"
+        self._last_symbol_errors: dict[str, str] = {}
 
     @property
     def mode(self) -> str:
@@ -51,7 +52,8 @@ class MarketStreamHub:
             self._ensure_finnhub_task()
         else:
             self._mode = "poll"
-            self._ensure_poll_task()
+        # REST poll backs up Finnhub (no trades after hours / quiet symbols) and works without Finnhub.
+        self._ensure_poll_task()
         await websocket.send_json(
             {
                 "type": "hello",
@@ -210,12 +212,37 @@ class MarketStreamHub:
                         )
                     except Exception as exc:
                         logger.debug("Poll quote %s failed: %s", sym, exc)
+                        await self._emit_symbol_error(sym, str(exc))
                 await asyncio.sleep(POLL_INTERVAL_SEC)
             except asyncio.CancelledError:
                 break
 
+    async def _emit_symbol_error(self, symbol: str, message: str) -> None:
+        sym = symbol.upper()
+        hint = (
+            " Configure FINNHUB_API_KEY, TWELVE_DATA_API_KEY, or set MARKET_DATA_ALLOW_SYNTHETIC=true for offline demo."
+        )
+        if "Live market data unavailable" in message and hint.strip() not in message:
+            message = f"{message}.{hint}"
+        if self._last_symbol_errors.get(sym) == message:
+            return
+        self._last_symbol_errors[sym] = message
+        payload = {"type": "error", "symbol": sym, "message": message}
+        async with self._lock:
+            client_ids = list(self._symbol_clients.get(sym, set()))
+        for cid in client_ids:
+            ws = self._clients.get(cid)
+            if ws is None:
+                continue
+            try:
+                await ws.send_json(payload)
+            except (WebSocketDisconnect, RuntimeError):
+                pass
+
     async def _emit_quote(self, symbol: str, payload: dict[str, Any]) -> None:
-        self._last_quotes[symbol] = payload
+        sym = symbol.upper()
+        self._last_quotes[sym] = payload
+        self._last_symbol_errors.pop(sym, None)
         async with self._lock:
             client_ids = list(self._symbol_clients.get(symbol, set()))
         dead: list[str] = []

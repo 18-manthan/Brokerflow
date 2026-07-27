@@ -17,6 +17,7 @@ def _sub(
     broker_account_id: UUID | None = None,
     strategy_title: str = "Alpha Momentum",
     guru_name: str = "Demo Guru",
+    signal_mode: str = "auto",
 ) -> clients.ActiveSubscription:
     return clients.ActiveSubscription(
         {
@@ -26,6 +27,8 @@ def _sub(
             "broker_account_id": str(broker_account_id) if broker_account_id else None,
             "strategy_title": strategy_title,
             "guru_name": guru_name,
+            "signal_mode": signal_mode,
+            "execution_mode": "paper",
         }
     )
 
@@ -75,6 +78,24 @@ class NotifySubscribersOfSignalTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first["payload"]["symbol"], "AAPL")
         self.assertEqual(first["payload"]["strategy_title"], "Alpha Momentum")
         self.assertEqual(first["payload"]["notification_type"], "signal_emitted")
+        self.assertEqual(first["payload"]["signal_mode"], "auto")
+        self.assertEqual(first["payload"]["status"], "auto_executed")
+        self.assertEqual(first["payload"]["href"], "/orders")
+        self.assertEqual(first["payload"]["sequence"], 0)
+
+    async def test_approve_mode_links_to_pending(self) -> None:
+        subscriber_id = uuid4()
+        signal = _signal()
+        subs = [_sub(subscriber_user_id=subscriber_id, signal_mode="approve")]
+
+        with patch("app.service.clients.dispatch_notification", new_callable=AsyncMock) as dispatch:
+            await _notify_subscribers_of_signal(subs, signal, guru_user_id=uuid4())
+
+        payload = dispatch.call_args.kwargs["payload"]
+        self.assertEqual(payload["signal_mode"], "approve")
+        self.assertEqual(payload["status"], "pending_approval")
+        self.assertTrue(payload["requires_approval"])
+        self.assertEqual(payload["href"], f"/signals/pending?signal_id={signal.id}")
 
     async def test_skips_when_no_subscribers(self) -> None:
         signal = _signal()

@@ -1,34 +1,38 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { Radio } from "lucide-react";
 import { AppShell } from "@/components/layout/app-shell";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { LoadingScreen } from "@/components/ui/loading-screen";
 import { PageHeader } from "@/components/ui/page-header";
 import { useRequireAuth } from "@/hooks/use-require-auth";
 import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
-import { api, type PendingSignal, type Strategy } from "@/lib/api";
+import { api, type PendingSignal, type Strategy, type Subscription } from "@/lib/api";
 
 export default function PendingSignalsPage() {
   const { user, token, loading, isGuru } = useRequireAuth();
   const { refresh: refreshUnread } = useUnreadNotifications();
   const [pending, setPending] = useState<PendingSignal[]>([]);
+  const [subscriptions, setSubscriptions] = useState<Subscription[]>([]);
   const [strategies, setStrategies] = useState<Strategy[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async (authToken: string) => {
-    const [list, marketplace] = await Promise.all([
+    const [list, marketplace, subs] = await Promise.all([
       api.listPendingSignals(authToken),
       api.listMarketplaceStrategies().catch(() => [] as Strategy[]),
+      api.listMySubscriptions(authToken).catch(() => [] as Subscription[]),
     ]);
     setPending(list);
     setStrategies(marketplace);
+    setSubscriptions(subs);
   }, []);
 
   useEffect(() => {
@@ -38,6 +42,11 @@ export default function PendingSignalsPage() {
 
   const titleFor = (strategyId: string) =>
     strategies.find((s) => s.id === strategyId)?.title ?? strategyId.slice(0, 8);
+
+  const activeSubs = subscriptions.filter((s) => s.status === "active");
+  const hasAutoSubscriptions =
+    activeSubs.length > 0 &&
+    activeSubs.every((s) => (s.signal_mode ?? "auto") === "auto");
 
   async function approve(id: string) {
     if (!token) return;
@@ -104,7 +113,18 @@ export default function PendingSignalsPage() {
           {pending.length === 0 ? (
             <EmptyState
               title="No pending signals"
-              description="When a guru emits a signal on an approve-mode subscription, it appears here."
+              description={
+                hasAutoSubscriptions
+                  ? "Your subscriptions use Auto mode — signals execute immediately. Switch to Approve in Subscriptions → Settings."
+                  : "When a guru emits a signal on an approve-mode subscription, it appears here."
+              }
+              action={
+                hasAutoSubscriptions ? (
+                  <Link href="/subscriptions" className={buttonVariants({ variant: "default" })}>
+                    Go to Subscriptions
+                  </Link>
+                ) : undefined
+              }
             />
           ) : (
             <div className="space-y-4">

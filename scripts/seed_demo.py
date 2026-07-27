@@ -185,6 +185,30 @@ def _wait_for_gateway() -> None:
     raise SystemExit(f"Gateway not reachable at {health_url}. Run `make services` first.")
 
 
+def _marketplace_accepts_token(token: str) -> bool:
+    code, _ = _req("GET", "/api/v1/marketplace/me/strategies", token=token)
+    return code == 200
+
+
+def _wait_for_marketplace_auth(spec: dict, max_attempts: int = 40) -> tuple[str, str]:
+    """Return guru (token, user_id) once marketplace accepts the JWT."""
+    last_code = 0
+    last_body: dict = {}
+    for attempt in range(max_attempts):
+        token, _ = ensure_user(spec)
+        if _marketplace_accepts_token(token):
+            _, me = _req("GET", "/api/v1/auth/me", token=token)
+            return token, me["id"]
+        code, body = _req("GET", "/api/v1/marketplace/me/strategies", token=token)
+        last_code, last_body = code, body
+        time.sleep(0.5)
+    raise SystemExit(
+        "Marketplace rejected guru JWT "
+        f"({last_code} {last_body}). "
+        "Often a stale process is bound to :3004 — run `make stop-services && make services`."
+    )
+
+
 DEMO = {
     "trader": {
         "email": "trader@demo.com",
@@ -344,7 +368,7 @@ def main() -> None:
     print(f"Seeding against {BASE}")
     _wait_for_gateway()
     trader_token, _ = ensure_user(DEMO["trader"])
-    guru_token, guru_id = ensure_user(DEMO["guru"])
+    guru_token, guru_id = _wait_for_marketplace_auth(DEMO["guru"])
     admin_token, admin_id = ensure_user(DEMO["admin"])
 
     code, patched = _req(
@@ -403,23 +427,42 @@ def main() -> None:
         )
         if acct_code in (200, 201):
             paper_id = account.get("id")
-            for strat in seeded[:2]:
+            for i, strat in enumerate(seeded[:2]):
                 sid = strat.get("id")
                 if not sid:
                     continue
-                sub_code, _ = _req(
+                signal_mode = "approve" if i == 0 else "auto"
+                sub_body = {
+                    "broker_account_id": paper_id,
+                    "execution_mode": "paper",
+                    "signal_mode": signal_mode,
+                    "max_notional_per_trade": 5000,
+                }
+                sub_code, sub_payload = _req(
                     "POST",
                     f"/api/v1/marketplace/strategies/{sid}/subscribe",
-                    {
-                        "broker_account_id": paper_id,
-                        "execution_mode": "paper",
-                        "signal_mode": "auto",
-                        "max_notional_per_trade": 5000,
-                    },
+                    sub_body,
                     token=trader_token,
                 )
-                if sub_code in (200, 201, 409):
-                    print(f"  ✓ trader subscribed → {strat.get('title')}")
+                if sub_code == 409:
+                    _, subs = _req("GET", "/api/v1/marketplace/me/subscriptions", token=trader_token)
+                    existing = next(
+                        (
+                            s
+                            for s in (subs if isinstance(subs, list) else [])
+                            if str(s.get("strategy_id")) == str(sid) and s.get("status") == "active"
+                        ),
+                        None,
+                    )
+                    if existing:
+                        sub_code, sub_payload = _req(
+                            "PATCH",
+                            f"/api/v1/marketplace/subscriptions/{existing['id']}",
+                            sub_body,
+                            token=trader_token,
+                        )
+                if sub_code in (200, 201):
+                    print(f"  ✓ trader subscribed ({signal_mode}) → {strat.get('title')}")
 
     print("Open http://localhost:3002 and sign in.")
     _ = (trader_token, admin_token, guru_id)

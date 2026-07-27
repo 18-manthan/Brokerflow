@@ -18,6 +18,26 @@ if [[ -f .env ]]; then
   set +a
 fi
 
+free_port() {
+  local port="$1"
+  local name="$2"
+  if ! command -v ss >/dev/null 2>&1; then
+    return
+  fi
+  local listener
+  listener="$(ss -tlnp "sport = :$port" 2>/dev/null | awk "NR>1 {print \$NF}" | head -1 || true)"
+  if [[ -z "$listener" ]]; then
+    return
+  fi
+  local pid="${listener#*pid=}"
+  pid="${pid%%,*}"
+  if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+    echo "  freeing :$port for $name (stale pid $pid)" >&2
+    kill "$pid" 2>/dev/null || true
+    sleep 0.3
+  fi
+}
+
 start_one() {
   local name="$1"
   local dir="$2"
@@ -30,8 +50,16 @@ start_one() {
     return
   fi
 
+  free_port "$port" "$name"
+
   (
     cd "$dir"
+    if [[ -f "$ROOT/.env" ]]; then
+      set -a
+      # shellcheck disable=SC1091
+      source "$ROOT/.env"
+      set +a
+    fi
     exec "$ROOT/.venv/bin/uvicorn" app.main:app --host 0.0.0.0 --port "$port"
   ) >"$logfile" 2>&1 &
   echo $! >"$pidfile"

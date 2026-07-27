@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -121,40 +122,66 @@ async def _notify_subscribers_of_signal(
         "Strategy",
     )
     guru_name = next((s.guru_name for s in subs if s.guru_name), None)
+    signal_price = _signal_reference_price(signal)
     title = f"Guru emitted a signal on {strategy_title}"
     trade_line = f"{signal.side.value.upper()} {signal.quantity} {signal.symbol}"
-    body = f"{guru_name} — {trade_line}" if guru_name else trade_line
-    payload = {
-        "notification_type": "signal_emitted",
-        "href": f"/signals/pending?signal_id={signal.id}",
-        "signal_id": str(signal.id),
-        "strategy_id": str(signal.strategy_id),
-        "strategy_title": strategy_title,
-        "symbol": signal.symbol,
-        "side": signal.side.value,
-        "quantity": signal.quantity,
-        "guru_name": guru_name,
+    if signal_price is not None:
+        trade_line += f" @ {signal_price}"
+    base_body = f"{guru_name} — {trade_line}" if guru_name else trade_line
+    mode_suffix = {
+        "auto": "· Auto",
+        "approve": "· Awaiting approval",
+        "notify_only": "· Notify only",
     }
 
     notified: set[UUID] = set()
+    tasks: list[asyncio.Task[None]] = []
     for sub in subs:
         uid = sub.subscriber_user_id
         if uid == guru_user_id or uid in notified:
             continue
         notified.add(uid)
-        sub_payload = dict(payload)
-        if sub.signal_mode == "approve":
-            sub_payload["href"] = "/signals/pending"
-            sub_payload["requires_approval"] = True
-        elif sub.signal_mode == "notify_only":
-            sub_payload["href"] = f"/marketplace/{signal.strategy_id}"
-        await clients.dispatch_notification(
-            user_id=uid,
-            category="trade",
-            title=title,
-            body=body,
-            payload=sub_payload,
+        mode = sub.signal_mode
+        if mode == "approve":
+            status = "pending_approval"
+            href = f"/signals/pending?signal_id={signal.id}"
+        elif mode == "notify_only":
+            status = "notify_only"
+            href = f"/marketplace/{signal.strategy_id}"
+        else:
+            status = "auto_executed"
+            href = "/orders"
+        sub_payload = {
+            "notification_type": "signal_emitted",
+            "sequence": 0,
+            "href": href,
+            "signal_id": str(signal.id),
+            "strategy_id": str(signal.strategy_id),
+            "strategy_title": strategy_title,
+            "symbol": signal.symbol,
+            "side": signal.side.value,
+            "quantity": signal.quantity,
+            "signal_price": signal_price,
+            "signal_mode": mode,
+            "execution_mode": sub.execution_mode,
+            "order_id": None,
+            "status": status,
+            "guru_name": guru_name,
+            "requires_approval": mode == "approve",
+        }
+        tasks.append(
+            asyncio.create_task(
+                clients.dispatch_notification(
+                    user_id=uid,
+                    category="trade",
+                    title=title,
+                    body=f"{base_body} {mode_suffix.get(mode, '')}".strip(),
+                    payload=sub_payload,
+                )
+            )
         )
+    if tasks:
+        await asyncio.gather(*tasks)
 
 
 def _signal_reference_price(signal: TradeSignal) -> float | None:
@@ -308,9 +335,13 @@ async def _execute_order_for_subscription(
             body=f"{signal.side.value.upper()} {signal.quantity} {signal.symbol}: {cap_reason}",
             payload={
                 "notification_type": "risk_blocked",
+                "sequence": 1,
                 "href": "/subscriptions",
+                "signal_id": str(signal.id),
+                "signal_mode": sub.signal_mode,
                 "order_id": str(order.id),
                 "symbol": signal.symbol,
+                "status": "rejected",
                 "reasons": [cap_reason],
             },
         )
@@ -349,9 +380,13 @@ async def _execute_order_for_subscription(
                 ),
                 payload={
                     "notification_type": "risk_blocked",
+                    "sequence": 1,
                     "href": "/orders",
+                    "signal_id": str(signal.id),
+                    "signal_mode": sub.signal_mode,
                     "order_id": str(order.id),
                     "symbol": signal.symbol,
+                    "status": "rejected",
                     "reasons": reasons,
                 },
             )
@@ -381,7 +416,10 @@ async def _execute_order_for_subscription(
             ),
             payload={
                 "notification_type": notif_type,
+                "sequence": 1,
                 "href": href,
+                "signal_id": str(signal.id),
+                "signal_mode": sub.signal_mode,
                 "order_id": str(order.id),
                 "symbol": signal.symbol,
                 "status": status_label,
@@ -407,9 +445,13 @@ async def _execute_order_for_subscription(
             body=f"{signal.side.value.upper()} {signal.quantity} {signal.symbol}: {order.error_message}",
             payload={
                 "notification_type": "order_failed",
+                "sequence": 1,
                 "href": "/orders",
+                "signal_id": str(signal.id),
+                "signal_mode": sub.signal_mode,
                 "order_id": str(order.id),
                 "symbol": signal.symbol,
+                "status": "failed",
             },
         )
 
@@ -591,11 +633,19 @@ async def ingest_signal(
                 ),
                 payload={
                     "notification_type": "signal_pending_approval",
-                    "href": "/signals/pending",
+                    "sequence": 0,
+                    "href": f"/signals/pending?signal_id={signal.id}",
                     "pending_id": str(pending.id),
                     "signal_id": str(signal.id),
                     "strategy_id": str(signal.strategy_id),
                     "symbol": signal.symbol,
+                    "side": signal.side.value,
+                    "quantity": signal.quantity,
+                    "signal_price": _signal_reference_price(signal),
+                    "signal_mode": "approve",
+                    "execution_mode": sub.execution_mode,
+                    "status": "pending_approval",
+                    "requires_approval": True,
                 },
             )
             continue
